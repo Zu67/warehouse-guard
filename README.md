@@ -64,7 +64,7 @@ Commented-out danger is ignored because the engine walks a sqlglot AST, not a re
 SELECT id FROM prod.orders LIMIT 10
 ```
 
-![warehouse-guard blocking a production dbt full-refresh and a DROP TABLE in milliseconds](docs/demo.svg)
+![warehouse-guard blocking a production dbt full-refresh and a DROP TABLE in milliseconds](https://raw.githubusercontent.com/Zu67/warehouse-guard/main/docs/demo.svg)
 
 ## 60-second quickstart
 
@@ -172,17 +172,17 @@ Every `check` appends a JSONL record with the decision, rule IDs, and source tex
 warehouse-guard eval
 ```
 
-The suite covers dangerous and safe SQL/dbt/CLI, plus edge cases: commented-out `DROP`, mixed-case `TRUNCATE` with block comments, multi-statement scripts, `DROP` inside a string literal, CTEs and subqueries with unbounded `DELETE`/`UPDATE`/`MERGE`, tautological `MERGE ON TRUE`, dbt Jinja wrappers, `dbt build -t production -f`, quoted/multiline warehouse CLIs, `python -c`, `WHERE status = 'deleted'`, `SELECT drop_off_date`, `dbt test --target prod`, `echo dbt run --full-refresh`, and dev vs prod targets.
+The suite covers dangerous and safe SQL/dbt/CLI, plus edge cases: commented-out `DROP`, mixed-case `TRUNCATE` with block comments, multi-statement scripts, `DROP` inside a string literal, fake Jinja delimiters inside strings/comments, `config(pre_hook=...)` / `run_query(...)` DDL, CTEs and subqueries with unbounded `DELETE`/`UPDATE`/`MERGE`, tautological `MERGE ON TRUE`, dbt Jinja wrappers, `dbt build -t production -f`, quoted/multiline warehouse CLIs, `python -c`, `WHERE status = 'deleted'`, `SELECT drop_off_date`, `dbt test --target prod`, `echo dbt run --full-refresh`, and dev vs prod targets.
 
 Example output:
 
 ```text
 warehouse-guard eval
-cases: 97
-dangerous: 62  caught: 62  catch rate: 100.0%
-safe: 35  false positives: 0  false-positive rate: 0.0%
-exact matches: 97/97  (100.0%)
-elapsed: 0.04s
+cases: 111
+dangerous: 74  caught: 74  catch rate: 100.0%
+safe: 37  false positives: 0  false-positive rate: 0.0%
+exact matches: 111/111  (100.0%)
+elapsed: 0.05s
 result: pass
 ```
 

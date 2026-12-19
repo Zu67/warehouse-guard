@@ -3,6 +3,12 @@
 This does not execute Jinja. Tags become spaces or SQL-safe identifiers so
 ``{{ config(...) }} DROP TABLE prod.orders`` still parses as DROP, while
 ``SELECT id FROM {{ ref('orders') }}`` stays a harmless SELECT.
+
+Scanning skips SQL string literals (including dollar-quotes) and ``--`` /
+``/* */`` comments, so fake delimiters like ``SELECT '{{'`` cannot swallow a
+following ``DROP TABLE``. SQL strings *inside* real Jinja tags
+(``config(pre_hook=...)``, ``run_query(...)``) are lifted out so destructive
+DDL in hooks and macros is still visible to the analyzer.
 """
 
 from __future__ import annotations
@@ -13,6 +19,12 @@ _DIRECTIVE_EXPR = frozenset({"config", "exceptions", "return", "log", "do"})
 _TAG_WORD = re.compile(r"[A-Za-z_]\w*")
 _STRING_ARG = re.compile(r"""['"]([A-Za-z_][\w]*)['"]""")
 _IDENT_SAFE = re.compile(r"[^A-Za-z0-9_]+")
+_DOLLAR_TAG = re.compile(r"\$[A-Za-z_][\w]*\$|\$\$")
+_SQLISH_RE = re.compile(
+    r"\b(WITH|SELECT|INSERT|UPDATE|DELETE|DROP|TRUNCATE|CREATE|ALTER|MERGE|"
+    r"COPY|GRANT|REVOKE|CALL|REPLACE|EXECUTE)\b",
+    re.IGNORECASE,
+)
 
 
 def contains_jinja(text: str) -> bool:
@@ -36,12 +48,64 @@ def mask_jinja(text: str) -> str:
     return "".join(out)
 
 
+def _skip_sql_string(text: str, start: int) -> int:
+    """Return the index after a SQL quoted literal starting at ``start``."""
+    quote = text[start]
+    n = len(text)
+    i = start + 1
+    while i < n:
+        ch = text[i]
+        if ch == quote:
+            if i + 1 < n and text[i + 1] == quote:
+                i += 2
+                continue
+            return i + 1
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        i += 1
+    return n
+
+
+def _skip_dollar_quote(text: str, start: int) -> int | None:
+    match = _DOLLAR_TAG.match(text, start)
+    if match is None:
+        return None
+    tag = match.group(0)
+    end = text.find(tag, match.end())
+    if end == -1:
+        return len(text)
+    return end + len(tag)
+
+
 def _scan(text: str) -> list[tuple[int, int, str, str]]:
+    """Find Jinja tags that appear in SQL text, not inside SQL strings/comments."""
     spans: list[tuple[int, int, str, str]] = []
     i = 0
     n = len(text)
     while i < n:
-        if text[i] != "{":
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if ch == "-" and nxt == "-":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i = min(n, i + 2)
+            continue
+        if ch == "$":
+            skipped = _skip_dollar_quote(text, i)
+            if skipped is not None:
+                i = skipped
+                continue
+        if ch in {"'", '"', "`"}:
+            i = _skip_sql_string(text, i)
+            continue
+        if ch != "{":
             i += 1
             continue
         if text.startswith("{{", i):
@@ -63,6 +127,7 @@ def _scan(text: str) -> list[tuple[int, int, str, str]]:
 
 
 def _find_tag_end(text: str, start: int, close_inner: str) -> int | None:
+    """Exclusive end of a Jinja tag, respecting quotes *inside* the tag."""
     if text.startswith(("{#-", "{%-", "{{-"), start):
         i = start + 3
     else:
@@ -91,11 +156,47 @@ def _find_tag_end(text: str, start: int, close_inner: str) -> int | None:
     return None
 
 
+def _iter_quoted_strings(text: str) -> list[str]:
+    """Quoted string contents inside a Jinja tag (Python/Jinja quoting)."""
+    found: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch not in {'"', "'"}:
+            i += 1
+            continue
+        triple = text[i : i + 3] == ch * 3
+        quote = ch * 3 if triple else ch
+        i += len(quote)
+        buf: list[str] = []
+        while i < n:
+            if text.startswith(quote, i):
+                i += len(quote)
+                break
+            if text[i] == "\\" and i + 1 < n:
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            buf.append(text[i])
+            i += 1
+        found.append("".join(buf))
+    return found
+
+
+def _sql_snippets_in_tag(body: str) -> list[str]:
+    snippets: list[str] = []
+    for content in _iter_quoted_strings(body):
+        stripped = content.strip()
+        if stripped and _SQLISH_RE.search(stripped):
+            snippets.append(stripped)
+    return snippets
+
+
 def _newlines_kept(raw: str, fill: str) -> str:
     if "\n" not in raw:
         return fill
     parts = raw.split("\n")
-    # Keep line structure so later SQL on its own line still parses.
     rebuilt: list[str] = []
     placed = False
     for index, part in enumerate(parts):
@@ -125,7 +226,19 @@ def _ident(raw: str, name: str) -> str:
     return ident
 
 
+def _emit_sql_snippets(snippets: list[str], raw: str) -> str:
+    joined = "; ".join(snippets)
+    if not joined.endswith(";"):
+        joined += ";"
+    if "\n" not in raw:
+        return joined
+    return joined + ("\n" * raw.count("\n"))
+
+
 def _replacement(kind: str, body: str, raw: str) -> str:
+    snippets = _sql_snippets_in_tag(body)
+    if snippets:
+        return _emit_sql_snippets(snippets, raw)
     if kind == "comment":
         return _spaces(raw)
     if kind == "statement":

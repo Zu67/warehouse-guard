@@ -37,3 +37,62 @@ def test_contains_jinja():
     assert contains_jinja("{% if x %}SELECT 1{% endif %}")
     assert contains_jinja("{# comment #}")
     assert not contains_jinja("SELECT 1")
+
+
+def test_fake_jinja_in_string_does_not_swallow_drop():
+    sql = "SELECT '{{' AS a; DROP TABLE prod.orders; SELECT '}}' AS b"
+    masked = mask_jinja(sql)
+    assert "DROP TABLE prod.orders" in masked
+    assert "SELECT '{{' AS a" in masked
+
+
+def test_fake_jinja_in_block_comment_does_not_swallow_drop():
+    sql = "SELECT 1 /* {{ */; DROP TABLE prod.orders; /* }} */"
+    masked = mask_jinja(sql)
+    assert "DROP TABLE prod.orders" in masked
+    assert "/* {{ */" in masked
+
+
+def test_fake_jinja_statement_in_string_does_not_swallow_drop():
+    sql = "SELECT '{%' AS a; DROP TABLE prod.orders; SELECT '%}' AS b"
+    masked = mask_jinja(sql)
+    assert "DROP TABLE prod.orders" in masked
+
+
+def test_fake_jinja_comment_in_string_does_not_swallow_truncate():
+    sql = "SELECT '{#' AS a; TRUNCATE TABLE prod.fct_orders; SELECT '#}' AS b"
+    masked = mask_jinja(sql)
+    assert "TRUNCATE TABLE prod.fct_orders" in masked
+
+
+def test_fake_jinja_in_dollar_quote_does_not_swallow_drop():
+    sql = "SELECT $$ {{ $$; DROP TABLE prod.orders; SELECT $$ }} $$"
+    masked = mask_jinja(sql)
+    assert "DROP TABLE prod.orders" in masked
+
+
+def test_fake_jinja_in_line_comment_does_not_swallow_drop():
+    sql = "-- {{\nDROP TABLE prod.orders\n-- }}"
+    masked = mask_jinja(sql)
+    assert "DROP TABLE prod.orders" in masked
+
+
+def test_double_quoted_fake_jinja_does_not_swallow_drop():
+    sql = 'SELECT "{{" AS a; DROP TABLE prod.orders; SELECT "}}" AS b'
+    masked = mask_jinja(sql)
+    assert "DROP TABLE prod.orders" in masked
+
+
+def test_config_pre_hook_drop_is_lifted():
+    masked = mask_jinja("{{ config(pre_hook='DROP TABLE prod.orders') }} SELECT 1")
+    assert "DROP TABLE prod.orders" in masked
+
+
+def test_do_run_query_drop_is_lifted():
+    masked = mask_jinja("{% do run_query('DROP TABLE prod.orders') %}")
+    assert "DROP TABLE prod.orders" in masked
+
+
+def test_run_query_truncate_is_lifted():
+    masked = mask_jinja("{{ run_query('TRUNCATE TABLE prod.fct_orders') }}")
+    assert "TRUNCATE TABLE prod.fct_orders" in masked

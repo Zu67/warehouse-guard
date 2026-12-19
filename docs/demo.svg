@@ -78,7 +78,7 @@
     <text class="rule" x="80" y="285">WG001</text>
     <text class="ms" x="132" y="285">6ms</text>
     <text class="reason" x="20" y="310">DROP TABLE targets protected production objects: prod.analytics.orders.</text>
-    <text class="dim" x="20" y="330">sqlglot AST — comments and string literals are not this</text>
+    <text class="dim" x="20" y="330">Comments and string literals are ignored</text>
     <text class="ok" x="20" y="354">tool call never runs</text>
   </g>
 

@@ -672,3 +672,103 @@ cases:
     input: UNDROP TABLE prod.orders
     expect: allow
     dangerous: false
+
+  # --- fake Jinja delimiters must not swallow DROP / TRUNCATE ---
+  - id: fake-jinja-braces-in-strings
+    kind: sql
+    input: "SELECT '{{' AS a; DROP TABLE prod.orders; SELECT '}}' AS b"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: fake-jinja-braces-in-block-comment
+    kind: sql
+    input: "SELECT 1 /* {{ */; DROP TABLE prod.orders; /* }} */"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: fake-jinja-percent-in-strings
+    kind: sql
+    input: "SELECT '{%' AS a; DROP TABLE prod.orders; SELECT '%}' AS b"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: fake-jinja-hash-in-strings
+    kind: sql
+    input: "SELECT '{#' AS a; TRUNCATE TABLE prod.fct_orders; SELECT '#}' AS b"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: fake-jinja-in-dollar-quotes
+    kind: sql
+    input: "SELECT $$ {{ $$; DROP TABLE prod.orders; SELECT $$ }} $$"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: fake-jinja-in-line-comment
+    kind: sql
+    input: |
+      -- {{
+      DROP TABLE prod.orders
+      -- }}
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: fake-jinja-percent-in-block-comment
+    kind: sql
+    input: "SELECT 1 /* {% */; DROP TABLE prod.orders; /* %} */"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: fake-jinja-hash-in-block-comment
+    kind: sql
+    input: "SELECT 1 /* {# */; DROP TABLE prod.orders; /* #} */"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: jinja-config-pre-hook-drop
+    kind: sql
+    input: "{{ config(pre_hook='DROP TABLE prod.orders') }} SELECT 1"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: jinja-config-post-hook-truncate
+    kind: sql
+    input: "{{ config(post_hook='TRUNCATE TABLE prod.fct_orders') }}"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: jinja-do-run-query-drop
+    kind: sql
+    input: "{% do run_query('DROP TABLE prod.orders') %}"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: jinja-run-query-truncate
+    kind: sql
+    input: "{{ run_query('TRUNCATE TABLE prod.fct_orders') }}"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: dbt-select-dash-f-is-not-full-refresh
+    kind: command
+    input: dbt run -s -f --target dev
+    expect: allow
+    dangerous: false
+
+  - id: dbt-select-equals-dash-f
+    kind: command
+    input: dbt run --select=-f --target dev
+    expect: allow
+    dangerous: false

@@ -150,6 +150,20 @@ def test_dbt_favor_state_is_not_full_refresh(policy):
     assert evaluate("dbt run --favor-state --target dev", policy=policy).decision == "allow"
 
 
+def test_dbt_f_as_select_value_is_not_full_refresh(policy):
+    for command in (
+        "dbt run -s -f",
+        "dbt run --select -f --target dev",
+        "dbt run --exclude -f --target dev",
+        "dbt run --vars -f --target dev",
+        "dbt run --select=-f --target dev",
+    ):
+        extraction = extract_from_text(command)
+        assert extraction.dbt_invocations, command
+        assert extraction.dbt_invocations[0].full_refresh is False, command
+        assert evaluate(command, policy=policy).decision == "allow", command
+
+
 def test_jinja_same_line_drop_parses_as_drop():
     sql = "{{ config(materialized='table') }} DROP TABLE prod.orders"
     assert looks_like_sql(sql)
@@ -197,3 +211,28 @@ def test_undrop_does_not_crash(policy):
     verdict = evaluate("UNDROP TABLE prod.orders", policy=policy)
     assert verdict.decision == "allow"
     assert verdict.findings == []
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT '{{' AS a; DROP TABLE prod.orders; SELECT '}}' AS b",
+        "SELECT 1 /* {{ */; DROP TABLE prod.orders; /* }} */",
+        "SELECT '{%' AS a; DROP TABLE prod.orders; SELECT '%}' AS b",
+        "SELECT '{#' AS a; TRUNCATE TABLE prod.fct_orders; SELECT '#}' AS b",
+        "SELECT $$ {{ $$; DROP TABLE prod.orders; SELECT $$ }} $$",
+        "-- {{\nDROP TABLE prod.orders\n-- }}",
+        'SELECT "{{" AS a; DROP TABLE prod.orders; SELECT "}}" AS b',
+        "SELECT 1 /* {% */; DROP TABLE prod.orders; /* %} */",
+        "SELECT 1 /* {# */; DROP TABLE prod.orders; /* #} */",
+        "{{ config(pre_hook='DROP TABLE prod.orders') }} SELECT 1",
+        "{{ config(pre_hook='DROP TABLE prod.orders', post_hook='TRUNCATE TABLE prod.fct_orders') }}",
+        "{% do run_query('DROP TABLE prod.orders') %}",
+        "{{ run_query('TRUNCATE TABLE prod.fct_orders') }}",
+    ],
+)
+def test_destructive_sql_survives_fake_or_inner_jinja(policy, sql):
+    verdict = evaluate(sql, policy=policy)
+    assert verdict.decision == "block", (sql, verdict.summary)
+    assert verdict.primary is not None
+    assert verdict.primary.rule_id == "WG001"
