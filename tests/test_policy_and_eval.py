@@ -46,7 +46,7 @@ def test_bundled_eval_is_perfect_and_fast():
     assert report["catch_rate"] == 1.0
     assert report["false_positive_rate"] == 0.0
     assert report["elapsed_seconds"] < 60
-    assert report["cases"] >= 50
+    assert report["cases"] >= 100
 
 
 def test_eval_reports_failures(tmp_path: Path):

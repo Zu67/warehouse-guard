@@ -179,6 +179,47 @@ def _flag_value(argv: list[str], names: set[str]) -> list[str]:
     return values
 
 
+# dbt flags that consume the following token as a value. ``-f`` / ``-x`` are
+# booleans and must not steal the next argument (or be stolen as a value).
+DBT_VALUE_FLAGS = {
+    "-t",
+    "--target",
+    "--project-dir",
+    "--profiles-dir",
+    "-s",
+    "--select",
+    "--exclude",
+    "--vars",
+    "--profile",
+    "--selector",
+    "-m",
+    "--models",
+    "--threads",
+    "--state",
+    "--defer-state",
+    "--indirect-selection",
+    "--event-buffer-size",
+    "--log-path",
+    "--target-path",
+}
+
+
+def _dbt_tokens_skipping_flag_values(argv: list[str]):
+    """Yield argv tokens that are not values of dbt flags that take an argument."""
+    skip_next = False
+    for token in argv:
+        if skip_next:
+            skip_next = False
+            continue
+        if token in DBT_VALUE_FLAGS:
+            skip_next = True
+            yield token
+            continue
+        if any(token.startswith(name + "=") for name in DBT_VALUE_FLAGS if name.startswith("--")):
+            continue
+        yield token
+
+
 def _dbt_target(argv: list[str], env: dict[str, str]) -> str | None:
     values = _flag_value(argv, {"-t", "--target"})
     if values:
@@ -189,14 +230,29 @@ def _dbt_target(argv: list[str], env: dict[str, str]) -> str | None:
     return None
 
 
+def _dbt_full_refresh(argv: list[str]) -> bool:
+    """dbt's ``-f`` is the short form of ``--full-refresh`` (not a SQL file flag).
+
+    Values of ``-s`` / ``--select`` / ``--exclude`` / ``--vars`` (including
+    ``dbt run -s -f``) are not treated as the full-refresh flag.
+    """
+    for token in _dbt_tokens_skipping_flag_values(argv):
+        if token in {"--full-refresh", "-f"}:
+            return True
+        if token.startswith("--full-refresh="):
+            value = token.split("=", 1)[1].strip().lower()
+            if value not in {"0", "false", "no", "off"}:
+                return True
+    return False
+
+
 def _dbt_subcommand(argv: list[str]) -> str | None:
     skip_next = False
     for token in argv[1:]:
         if skip_next:
             skip_next = False
             continue
-        if token in {"-t", "--target", "--project-dir", "--profiles-dir", "-s", "--select",
-                     "--exclude", "--vars", "--profile", "-x"}:
+        if token in DBT_VALUE_FLAGS:
             skip_next = True
             continue
         if token.startswith("-"):
@@ -307,10 +363,7 @@ def extract_from_argv(
             DbtInvocation(
                 argv=argv,
                 subcommand=_dbt_subcommand(argv),
-                full_refresh=any(
-                    token == "--full-refresh" or token.startswith("--full-refresh=")
-                    for token in argv
-                ),
+                full_refresh=_dbt_full_refresh(argv),
                 target=_dbt_target(argv, env),
                 raw=raw,
             )

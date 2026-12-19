@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 430" width="760" height="430" role="img" aria-label="warehouse-guard blocking a production dbt full-refresh and a DROP TABLE in milliseconds">
+  <title>warehouse-guard catching destructive dbt and SQL in milliseconds</title>
+  <defs>
+    <clipPath id="type-1">
+      <rect x="36" y="86" width="0" height="22">
+        <animate attributeName="width" values="0;0;640;640" keyTimes="0;0.06;0.28;1" dur="12s" repeatCount="indefinite"/>
+      </rect>
+    </clipPath>
+    <clipPath id="type-2">
+      <rect x="36" y="236" width="0" height="22">
+        <animate attributeName="width" values="0;0;680;680" keyTimes="0;0.48;0.72;1" dur="12s" repeatCount="indefinite"/>
+      </rect>
+    </clipPath>
+    <style>
+      <![CDATA[
+        .bg { fill: #0d1117; }
+        .chrome { fill: #161b22; }
+        .dot-r { fill: #ff5f56; }
+        .dot-y { fill: #ffbd2e; }
+        .dot-g { fill: #27c93f; }
+        .title { fill: #8b949e; font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        .prompt { fill: #3fb950; font: 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        .cmd { fill: #e6edf3; font: 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        .dim { fill: #8b949e; font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        .rule { fill: #ffa657; font: 700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        .block { fill: #ffffff; font: 700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        .ms { fill: #7ee787; font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        .reason { fill: #ffa198; font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        .ok { fill: #3fb950; font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        .badge { fill: #da3633; }
+        .result-1 { opacity: 0; animation: show1 12s infinite; }
+        .result-2 { opacity: 0; animation: show2 12s infinite; }
+        @keyframes show1 {
+          0%, 29% { opacity: 0; }
+          31%, 100% { opacity: 1; }
+        }
+        @keyframes show2 {
+          0%, 73% { opacity: 0; }
+          75%, 100% { opacity: 1; }
+        }
+      ]]>
+    </style>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="759" height="429" rx="12"/>
+  <rect class="chrome" x="0.5" y="0.5" width="759" height="40" rx="12"/>
+  <rect class="chrome" x="0.5" y="20" width="759" height="20"/>
+  <circle class="dot-r" cx="22" cy="20" r="5.5"/>
+  <circle class="dot-y" cx="42" cy="20" r="5.5"/>
+  <circle class="dot-g" cx="62" cy="20" r="5.5"/>
+  <text class="title" x="86" y="24">warehouse-guard · PreToolUse · 0.1.0</text>
+
+  <!-- command 1 -->
+  <text class="prompt" x="20" y="102">$</text>
+  <g clip-path="url(#type-1)">
+    <text class="cmd" x="36" y="102">warehouse-guard check --command "dbt run --target prod --full-refresh"</text>
+  </g>
+
+  <g class="result-1">
+    <rect class="badge" x="20" y="122" width="52" height="18" rx="4"/>
+    <text class="block" x="30" y="135">BLOCK</text>
+    <text class="rule" x="80" y="135">WG003</text>
+    <text class="ms" x="132" y="135">8ms</text>
+    <text class="reason" x="20" y="160">dbt run --full-refresh rebuilds incremental models from scratch.</text>
+    <text class="dim" x="20" y="180">also: WG004 ask — targeting protected environment 'prod'</text>
+    <text class="ok" x="20" y="204">tool call never runs</text>
+  </g>
+
+  <!-- command 2 -->
+  <text class="prompt" x="20" y="252">$</text>
+  <g clip-path="url(#type-2)">
+    <text class="cmd" x="36" y="252">warehouse-guard check --sql "SELECT 1; DROP TABLE prod.analytics.orders;"</text>
+  </g>
+
+  <g class="result-2">
+    <rect class="badge" x="20" y="272" width="52" height="18" rx="4"/>
+    <text class="block" x="30" y="285">BLOCK</text>
+    <text class="rule" x="80" y="285">WG001</text>
+    <text class="ms" x="132" y="285">6ms</text>
+    <text class="reason" x="20" y="310">DROP TABLE targets protected production objects: prod.analytics.orders.</text>
+    <text class="dim" x="20" y="330">Comments and string literals are ignored</text>
+    <text class="ok" x="20" y="354">tool call never runs</text>
+  </g>
+
+  <text class="title" x="20" y="404">No warehouse credentials. Local hook. Deterministic.</text>
+</svg>

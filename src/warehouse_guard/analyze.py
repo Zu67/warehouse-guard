@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from sqlglot import exp
 from sqlglot.errors import ParseError
 
+from warehouse_guard.jinja import contains_jinja
 from warehouse_guard.models import Finding
 from warehouse_guard.parse_sql import parse_sql
 from warehouse_guard.policy import RULE_IDS, Policy
@@ -156,18 +157,28 @@ def _finding(policy: Policy, rule_name: str, reason: str, suggestion: str, **evi
     )
 
 
-def _where_is_tautology(where: exp.Where | None) -> bool:
-    if where is None or where.this is None:
+def _expr_is_tautology(node: exp.Expression | None) -> bool:
+    if node is None:
         return False
-    node = where.this
+    if isinstance(node, exp.Where):
+        node = node.this
+    if node is None:
+        return False
     if isinstance(node, exp.Boolean) and bool(node.this) is True:
         return True
     if isinstance(node, exp.EQ):
         left, right = node.left, node.right
         if isinstance(left, exp.Literal) and isinstance(right, exp.Literal) and left.this == right.this:
             return True
-    sql = node.sql().strip().lower()
+    try:
+        sql = node.sql().strip().lower()
+    except Exception:
+        return False
     return sql in {"true", "1=1", "1 = 1", "'1'='1'"}
+
+
+def _where_is_tautology(where: exp.Where | None) -> bool:
+    return _expr_is_tautology(where)
 
 
 def _is_unbounded_mutation(node: exp.Delete | exp.Update, policy: Policy) -> bool:
@@ -177,6 +188,13 @@ def _is_unbounded_mutation(node: exp.Delete | exp.Update, policy: Policy) -> boo
     if policy.treat_tautological_where_as_unbounded and _where_is_tautology(where):
         return True
     return False
+
+
+def _statement_sql(statement: exp.Expression, fallback: str) -> str:
+    try:
+        return statement.sql()
+    except Exception:
+        return fallback
 
 
 def _select_projects_star(select: exp.Select) -> bool:
@@ -325,7 +343,39 @@ def analyze_statement(statement: exp.Expression, sql: str, policy: Policy) -> li
             if finding:
                 findings.append(finding)
 
-    elif isinstance(statement, (exp.Insert, exp.Merge, exp.Create, exp.Alter, exp.Copy)):
+    elif isinstance(statement, exp.Merge):
+        target = table_from_expr(statement.this)
+        targets = [target] if target else tables_in(statement)[:1]
+        names = ", ".join(table.dotted for table in targets) or "table"
+        on = statement.args.get("on")
+        if on is None or (
+            policy.treat_tautological_where_as_unbounded and _expr_is_tautology(on)
+        ):
+            finding = _finding(
+                policy,
+                "unbounded_delete_update",
+                f"MERGE without a restrictive ON clause would rewrite every row in {names}.",
+                "Merge on a real business key, preview with SELECT, and run against a non-prod clone first.",
+                sql=sql,
+                targets=[table.dotted for table in targets],
+            )
+            if finding:
+                findings.append(finding)
+        protected = _protected_label(targets, policy)
+        if protected:
+            finding = _finding(
+                policy,
+                "protected_write",
+                f"MERGE targets protected production objects: {protected}.",
+                "Write to a development catalog or schema, then promote with a reviewed deployment job.",
+                sql=sql,
+                targets=[table.dotted for table in targets],
+                verb="MERGE",
+            )
+            if finding:
+                findings.append(finding)
+
+    elif isinstance(statement, (exp.Insert, exp.Create, exp.Alter, exp.Copy)):
         target = table_from_expr(statement.this)
         targets = [target] if target else tables_in(statement)[:1]
         protected = _protected_label(targets, policy)
@@ -387,7 +437,7 @@ def _unquote_sql_string(token: str) -> str:
 
 def _analyze_command(statement: exp.Command, sql: str, policy: Policy) -> list[Finding]:
     findings: list[Finding] = []
-    text = strip_sql_comments(statement.sql() if hasattr(statement, "sql") else sql)
+    text = strip_sql_comments(_statement_sql(statement, sql))
     match = EXECUTE_IMMEDIATE_RE.search(text)
     if match:
         inner = _unquote_sql_string(match.group(1))
@@ -433,7 +483,7 @@ def analyze_sql(sql: str, policy: Policy, dialect_hint: str | None = None) -> li
         statements = parse_sql(sql, policy.dialects, dialect_hint=dialect_hint)
     except ParseError:
         stripped = strip_sql_comments(sql)
-        jinja = "{{" in sql or "{%" in sql
+        jinja = contains_jinja(sql)
         if jinja and not DESTRUCTIVE_FALLBACK_RE.search(stripped):
             return findings
         if DESTRUCTIVE_FALLBACK_RE.search(stripped) or looks_destructive_select(stripped):
@@ -458,8 +508,23 @@ def analyze_sql(sql: str, policy: Policy, dialect_hint: str | None = None) -> li
                 findings.append(finding)
         return findings
 
+    useful_types = (*WRITE_EXPRESSIONS, exp.Select, exp.Union, exp.Command)
+    if statements and not any(isinstance(stmt, useful_types) for stmt in statements):
+        stripped = strip_sql_comments(sql)
+        if DESTRUCTIVE_FALLBACK_RE.search(stripped):
+            finding = _finding(
+                policy,
+                "unparsed_sql",
+                "Warehouse SQL could not be parsed, and the text contains write or DDL keywords.",
+                "Simplify the statement so it can be parsed, or have a human review it before running.",
+                sql=sql,
+            )
+            if finding:
+                findings.append(finding)
+            return findings
+
     for statement in statements:
-        statement_sql = statement.sql() if hasattr(statement, "sql") else sql
+        statement_sql = _statement_sql(statement, sql)
         findings.extend(analyze_statement(statement, statement_sql, policy))
     return findings
 

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from warehouse_guard.engine import evaluate_hook
 from warehouse_guard.hooks import detect_protocol, format_hook_response
 
@@ -109,3 +111,55 @@ def test_hook_json_roundtrip_is_serializable(policy):
     }
     verdict = evaluate_hook(payload, policy=policy)
     json.dumps(format_hook_response("claude", verdict, payload))
+
+
+_FAKE_JINJA_DROP = "SELECT '{{' AS a; DROP TABLE prod.orders; SELECT '}}' AS b"
+_COMMENT_JINJA_DROP = "SELECT 1 /* {{ */; DROP TABLE prod.orders; /* }} */"
+_PRE_HOOK_DROP = "{{ config(pre_hook='DROP TABLE prod.orders') }} SELECT 1"
+_BACKSLASH_JINJA_DROP = r"SELECT 'a\'; SELECT '{{' AS a; DROP TABLE prod.orders; SELECT '}}' AS b; SELECT 'b\'"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [_FAKE_JINJA_DROP, _COMMENT_JINJA_DROP, _PRE_HOOK_DROP, _BACKSLASH_JINJA_DROP],
+)
+def test_claude_bash_blocks_jinja_bypass_attempts(policy, sql):
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": f"snowsql -q {sql!r}"},
+        "permission_mode": "default",
+    }
+    verdict = evaluate_hook(payload, policy=policy)
+    response = format_hook_response("claude", verdict, payload)
+    assert verdict.decision == "block"
+    assert verdict.primary.rule_id == "WG001"
+    assert response["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [_FAKE_JINJA_DROP, _COMMENT_JINJA_DROP, _PRE_HOOK_DROP, _BACKSLASH_JINJA_DROP],
+)
+def test_claude_write_blocks_jinja_bypass_attempts(policy, sql):
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Write",
+        "tool_input": {"file_path": "/repo/models/bypass.sql", "contents": sql},
+    }
+    verdict = evaluate_hook(payload, policy=policy)
+    assert verdict.decision == "block"
+    assert verdict.primary.rule_id == "WG001"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [_FAKE_JINJA_DROP, _COMMENT_JINJA_DROP, _PRE_HOOK_DROP, _BACKSLASH_JINJA_DROP],
+)
+def test_cursor_shell_blocks_jinja_bypass_attempts(policy, sql):
+    payload = {"command": f"databricks sql -e {sql!r}", "cwd": "/tmp", "sandbox": False}
+    verdict = evaluate_hook(payload, policy=policy)
+    response = format_hook_response("cursor-shell", verdict, payload)
+    assert verdict.decision == "block"
+    assert verdict.primary.rule_id == "WG001"
+    assert response["permission"] == "deny"

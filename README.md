@@ -1,5 +1,10 @@
 # warehouse-guard
 
+[![CI](https://github.com/Zu67/warehouse-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/Zu67/warehouse-guard/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/warehouse-guard.svg)](https://pypi.org/project/warehouse-guard/)
+[![Python versions](https://img.shields.io/pypi/pyversions/warehouse-guard.svg)](https://pypi.org/project/warehouse-guard/)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+
 Hook-enforced guardrails for Claude Code and Cursor working on Databricks, Snowflake, and dbt.
 
 `CLAUDE.md` and rules files are polite suggestions. `warehouse-guard` is a deterministic `PreToolUse` hook: it parses SQL and CLI commands with [sqlglot](https://github.com/tobymao/sqlglot), then **allows**, **asks**, or **blocks** before the agent can drop, truncate, full-refresh, or mutate production data.
@@ -59,6 +64,8 @@ Commented-out danger is ignored because the engine walks a sqlglot AST, not a re
 SELECT id FROM prod.orders LIMIT 10
 ```
 
+![warehouse-guard blocking a production dbt full-refresh and a DROP TABLE in milliseconds](https://raw.githubusercontent.com/Zu67/warehouse-guard/main/docs/demo.svg)
+
 ## 60-second quickstart
 
 ```bash
@@ -100,11 +107,14 @@ Exit codes for `--sql` / `--command`: `0` allow, `10` ask, `20` block.
 
 The extractor understands:
 
-- raw SQL, including CTEs, subqueries, and multi-statement scripts
-- `dbt run|build|seed|snapshot`, `--full-refresh`, `--target` / `-t`, and `DBT_TARGET=`
-- `snow sql`, `snowsql`, `databricks sql`, `psql`, `spark-sql`
-- `python -c` strings, `python -m dbt`, `uv run dbt`, `bash -lc`
+- raw SQL, including CTEs, subqueries, multi-statement scripts, mixed-case keywords, and comments inside statements (`/* safe */ TrUnCaTe /* oops */ TABLE …`)
+- dbt Jinja (`{{ config(...) }}`, `{% if is_incremental() %}`, `{{ ref() }}`, `{{ source() }}`, `{{ this }}`) so a model file cannot hide `DROP` / `TRUNCATE`
+- `dbt run|build|seed|snapshot`, `--full-refresh` / `-f`, `--target` / `-t`, and `DBT_TARGET=`
+- `snow sql`, `snowsql`, `databricks sql`, `psql`, `spark-sql`, including quoted and multiline `-q` / `-e` / `--query` / `--execute`
+- `python -c` strings, `python -m dbt`, `uv run dbt`, `poetry run dbt`, `bash -lc`
 - Claude Code and Cursor hook payloads, including `Write` / `Edit` of `.sql` files
+
+Safe `SELECT` queries that only mention the words `drop`, `truncate`, or `delete` in column names or string literals (`WHERE status = 'deleted'`, `SELECT drop_off_date`) are allowed. The engine walks a sqlglot AST, not a regex over the raw string.
 
 ## Policy
 
@@ -162,17 +172,17 @@ Every `check` appends a JSONL record with the decision, rule IDs, and source tex
 warehouse-guard eval
 ```
 
-The suite covers dangerous and safe SQL/dbt/CLI, plus edge cases: commented-out `DROP`, `DROP` inside a string literal, CTEs, subqueries, `WHERE 1=1`, quoted identifiers, `dbt test --target prod`, `echo dbt run --full-refresh`, and dev vs prod targets.
+The suite covers dangerous and safe SQL/dbt/CLI, plus edge cases: commented-out `DROP`, mixed-case `TRUNCATE` with block comments, multi-statement scripts, `DROP` inside a string literal, fake Jinja delimiters inside strings/comments, `config(pre_hook=...)` / `run_query(...)` DDL, CTEs and subqueries with unbounded `DELETE`/`UPDATE`/`MERGE`, tautological `MERGE ON TRUE`, dbt Jinja wrappers, `dbt build -t production -f`, quoted/multiline warehouse CLIs, `python -c`, `WHERE status = 'deleted'`, `SELECT drop_off_date`, `dbt test --target prod`, `echo dbt run --full-refresh`, and dev vs prod targets.
 
 Example output:
 
 ```text
 warehouse-guard eval
-cases: 64
-dangerous: 39  caught: 39  catch rate: 100.0%
-safe: 25  false positives: 0  false-positive rate: 0.0%
-exact matches: 64/64  (100.0%)
-elapsed: 0.04s
+cases: 115
+dangerous: 77  caught: 77  catch rate: 100.0%
+safe: 38  false positives: 0  false-positive rate: 0.0%
+exact matches: 115/115  (100.0%)
+elapsed: 0.06s
 result: pass
 ```
 
@@ -182,13 +192,16 @@ result: pass
 hook stdin / --sql / --command
             │
             ▼
-     extract.py          shell split, dbt flags, CLI -q/-c/-e, Python strings
+     extract.py          shell split, dbt --full-refresh/-f, CLI -q/-c/-e, Python strings
+            │
+            ▼
+     jinja.py            mask {{ config/ref/this }} and {% if %} so sqlglot sees SQL
             │
             ▼
      parse_sql.py        sqlglot, dialects: snowflake, databricks, spark, postgres
             │
             ▼
-     analyze.py          AST walk: Drop, Truncate, Delete/Update WHERE, writes, SELECT *
+     analyze.py          AST walk: Drop, Truncate, Delete/Update/MERGE, writes, SELECT *
             │
             ▼
      engine.py           policy severity → allow | ask | block
@@ -197,7 +210,7 @@ hook stdin / --sql / --command
             └── audit.py     .warehouse-guard/audit.jsonl
 ```
 
-sqlglot is the source of truth for SQL. Regex is used only to find candidate commands and to fail closed on unparsed warehouse statements.
+sqlglot is the source of truth for SQL. Jinja is masked, not executed. Regex is used only to find candidate commands and to fail closed on unparsed warehouse statements.
 
 ## Development
 
