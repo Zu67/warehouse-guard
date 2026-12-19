@@ -51,9 +51,9 @@ dev = [
 warehouse-guard = "warehouse_guard.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/warehouse-guard/warehouse-guard"
-Issues = "https://github.com/warehouse-guard/warehouse-guard/issues"
-Documentation = "https://github.com/warehouse-guard/warehouse-guard#readme"
+Homepage = "https://github.com/Zu67/warehouse-guard"
+Issues = "https://github.com/Zu67/warehouse-guard/issues"
+Documentation = "https://github.com/Zu67/warehouse-guard#readme"
 
 [tool.setuptools.packages.find]
 where = ["src"]

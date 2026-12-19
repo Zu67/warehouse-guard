@@ -202,7 +202,7 @@ sqlglot is the source of truth for SQL. Regex is used only to find candidate com
 ## Development
 
 ```bash
-git clone https://github.com/warehouse-guard/warehouse-guard.git
+git clone https://github.com/Zu67/warehouse-guard.git
 cd warehouse-guard
 python -m pip install -e ".[dev]"
 ruff check src tests
