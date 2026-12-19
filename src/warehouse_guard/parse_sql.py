@@ -7,6 +7,7 @@ import logging
 from sqlglot import exp, parse
 from sqlglot.errors import ErrorLevel, ParseError, TokenError
 
+from warehouse_guard.jinja import contains_jinja, mask_jinja
 from warehouse_guard.sqltext import looks_like_sql
 
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
@@ -23,6 +24,8 @@ def parse_sql(
     dialects: list[str],
     dialect_hint: str | None = None,
 ) -> list[exp.Expression]:
+    if contains_jinja(sql):
+        sql = mask_jinja(sql)
     candidates: list[str | None] = []
     if dialect_hint:
         candidates.append(dialect_hint)

@@ -189,6 +189,18 @@ def _dbt_target(argv: list[str], env: dict[str, str]) -> str | None:
     return None
 
 
+def _dbt_full_refresh(argv: list[str]) -> bool:
+    """dbt's ``-f`` is the short form of ``--full-refresh`` (not a SQL file flag)."""
+    for token in argv:
+        if token in {"--full-refresh", "-f"}:
+            return True
+        if token.startswith("--full-refresh="):
+            value = token.split("=", 1)[1].strip().lower()
+            if value not in {"0", "false", "no", "off"}:
+                return True
+    return False
+
+
 def _dbt_subcommand(argv: list[str]) -> str | None:
     skip_next = False
     for token in argv[1:]:
@@ -307,10 +319,7 @@ def extract_from_argv(
             DbtInvocation(
                 argv=argv,
                 subcommand=_dbt_subcommand(argv),
-                full_refresh=any(
-                    token == "--full-refresh" or token.startswith("--full-refresh=")
-                    for token in argv
-                ),
+                full_refresh=_dbt_full_refresh(argv),
                 target=_dbt_target(argv, env),
                 raw=raw,
             )

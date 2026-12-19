@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from warehouse_guard.jinja import contains_jinja, mask_jinja
+
 SQL_START_RE = re.compile(
     r"""
     ^\s*
@@ -28,7 +30,8 @@ WAREHOUSE_HINT_RE = re.compile(
 def looks_like_sql(text: str) -> bool:
     if not text or not text.strip():
         return False
-    return SQL_START_RE.search(text) is not None
+    candidate = mask_jinja(text) if contains_jinja(text) else text
+    return SQL_START_RE.search(candidate) is not None
 
 
 def strip_sql_comments(sql: str) -> str:

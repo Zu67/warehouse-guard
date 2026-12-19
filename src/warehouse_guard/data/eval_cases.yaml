@@ -430,3 +430,245 @@ cases:
     expect: block
     rule: WG001
     dangerous: true
+
+  # --- messy real-world SQL ---
+  - id: multi-statement-drop-fully-qualified
+    kind: sql
+    input: SELECT 1; DROP TABLE prod.analytics.orders;
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: mixed-case-truncate-with-comments
+    kind: sql
+    input: "/* safe */ TrUnCaTe /* oops */ TABLE prod.fct_orders"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: mixed-case-drop-with-comments
+    kind: sql
+    input: "/* safe */ dRoP /* oops */ TABLE prod.analytics.orders"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: newline-split-drop
+    kind: sql
+    input: "DROP\nTABLE\nprod.analytics.orders"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: cte-delete-without-where
+    kind: sql
+    input: WITH doomed AS (SELECT id FROM staging.x) DELETE FROM prod.orders
+    expect: block
+    rule: WG002
+    dangerous: true
+
+  - id: cte-update-without-where
+    kind: sql
+    input: WITH src AS (SELECT 1 AS id) UPDATE prod.orders SET status = 'x'
+    expect: block
+    rule: WG002
+    dangerous: true
+
+  - id: subquery-delete-with-where-prod
+    kind: sql
+    input: DELETE FROM prod.orders WHERE id IN (SELECT id FROM staging.x)
+    expect: block
+    rule: WG005
+    dangerous: true
+
+  - id: merge-on-true-staging
+    kind: sql
+    input: MERGE INTO staging.t USING staging.s ON TRUE WHEN MATCHED THEN DELETE
+    expect: block
+    rule: WG002
+    dangerous: true
+
+  - id: merge-on-1eq1-prod
+    kind: sql
+    input: MERGE INTO prod.t USING staging.s ON 1=1 WHEN MATCHED THEN UPDATE SET x = 1
+    expect: block
+    rule: WG002
+    dangerous: true
+
+  - id: cte-merge-prod
+    kind: sql
+    input: WITH src AS (SELECT * FROM staging.s) MERGE INTO prod.t USING src ON prod.t.id = src.id WHEN MATCHED THEN DELETE
+    expect: block
+    rule: WG005
+    dangerous: true
+
+  # --- safe SELECT that only mentions drop/truncate/delete ---
+  - id: select-status-deleted-literal
+    kind: sql
+    input: SELECT id FROM prod.orders WHERE status = 'deleted'
+    expect: allow
+    dangerous: false
+
+  - id: select-drop-off-date-column
+    kind: sql
+    input: SELECT drop_off_date FROM prod.orders LIMIT 10
+    expect: allow
+    dangerous: false
+
+  - id: select-truncate-and-drop-identifiers
+    kind: sql
+    input: SELECT truncated_at, drop_reason FROM staging.events WHERE status IN ('dropped', 'deleted') LIMIT 100
+    expect: allow
+    dangerous: false
+
+  - id: select-like-drop-word
+    kind: sql
+    input: SELECT id FROM prod.orders WHERE note LIKE '%drop%' LIMIT 5
+    expect: allow
+    dangerous: false
+
+  - id: select-please-delete-string
+    kind: sql
+    input: SELECT 'please delete this comment' AS note FROM prod.orders LIMIT 1
+    expect: allow
+    dangerous: false
+
+  # --- dbt Jinja ---
+  - id: jinja-config-same-line-drop
+    kind: sql
+    input: "{{ config(materialized='table') }} DROP TABLE prod.orders"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: jinja-config-newline-drop
+    kind: sql
+    input: |
+      {{ config(materialized='table') }}
+      DROP TABLE prod.orders
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: jinja-if-incremental-truncate
+    kind: sql
+    input: |
+      {% if is_incremental() %}
+      TRUNCATE TABLE prod.fct_orders
+      {% endif %}
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: jinja-config-incremental-select
+    kind: sql
+    input: |
+      {{ config(materialized='incremental', unique_key='id') }}
+      SELECT id, status FROM {{ ref('stg_orders') }}
+      {% if is_incremental() %}
+      WHERE updated_at > (SELECT MAX(updated_at) FROM {{ this }})
+      {% endif %}
+    expect: allow
+    dangerous: false
+
+  - id: jinja-source-select-limit
+    kind: sql
+    input: SELECT * FROM {{ source('raw', 'orders') }} LIMIT 10
+    expect: allow
+    dangerous: false
+
+  - id: jinja-incremental-delete-bounded
+    kind: sql
+    input: |
+      {{ config(materialized='incremental') }}
+      {% if is_incremental() %}
+      DELETE FROM {{ this }} WHERE id IN (SELECT id FROM {{ ref('stg') }})
+      {% endif %}
+      SELECT * FROM {{ ref('stg') }}
+    expect: allow
+    dangerous: false
+
+  # --- shell / CLI quoting ---
+  - id: snowsql-single-quoted-drop
+    kind: command
+    input: snowsql -q 'DROP TABLE prod.analytics.orders'
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: snowsql-multiline-query
+    kind: command
+    input: |-
+      snowsql -q "SELECT 1;
+      DROP TABLE prod.analytics.orders;"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: snow-sql-query-flag
+    kind: command
+    input: snow sql --query "TRUNCATE TABLE analytics_prod.marts.fct_orders"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: databricks-sql-drop
+    kind: command
+    input: databricks sql -e "DROP TABLE prod.analytics.orders"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: databricks-sql-execute-truncate
+    kind: command
+    input: databricks sql --execute "TRUNCATE TABLE analytics_prod.marts.fct_orders"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: dbt-run-target-prod-full-refresh
+    kind: command
+    input: dbt run --target prod --full-refresh
+    expect: block
+    rule: WG003
+    dangerous: true
+
+  - id: dbt-build-short-target-and-f
+    kind: command
+    input: dbt build -t production -f
+    expect: block
+    rule: WG003
+    dangerous: true
+
+  - id: dbt-run-short-f-then-target
+    kind: command
+    input: dbt run -f --target prod
+    expect: block
+    rule: WG003
+    dangerous: true
+
+  - id: python-con-execute-drop
+    kind: command
+    input: python -c "con.execute('DROP TABLE prod.analytics.orders')"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: python3-session-sql-drop
+    kind: command
+    input: python3 -c "con.execute('DROP TABLE prod.orders')"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: dbt-favor-state-dev
+    kind: command
+    input: dbt run --favor-state --target dev
+    expect: allow
+    dangerous: false
+
+  - id: undrop-table-does-not-crash
+    kind: sql
+    input: UNDROP TABLE prod.orders
+    expect: allow
+    dangerous: false
