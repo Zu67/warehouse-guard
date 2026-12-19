@@ -1,3 +1,215 @@
-# New repo
+# warehouse-guard
 
-This repo was created by a Cursor cloud agent.
+Hook-enforced guardrails for Claude Code and Cursor working on Databricks, Snowflake, and dbt.
+
+`CLAUDE.md` and rules files are polite suggestions. `warehouse-guard` is a deterministic `PreToolUse` hook: it parses SQL and CLI commands with [sqlglot](https://github.com/tobymao/sqlglot), then **allows**, **asks**, or **blocks** before the agent can drop, truncate, full-refresh, or mutate production data.
+
+No warehouse credentials. No hosted service. A local CLI and hook.
+
+## The failure mode
+
+A platform lead rolls coding agents out to a data engineering team. The repo has a careful `CLAUDE.md`:
+
+> Never run `DROP`, `TRUNCATE`, or `dbt run --full-refresh` against prod.
+
+The agent still does this:
+
+```bash
+snow sql -q "DELETE FROM prod.analytics.orders"
+dbt build --full-refresh --target prod
+```
+
+Rules files cannot stop a tool call. A `PreToolUse` hook can.
+
+## Before / after
+
+**Before.** The agent shells out, the warehouse accepts the statement, and the damage is done.
+
+```text
+Agent:  databricks sql -e "DROP TABLE analytics_prod.marts.fct_orders"
+Hook:   (none)
+Result: table gone
+```
+
+**After.** `warehouse-guard check` reads the hook payload, parses the SQL, and denies the call.
+
+```text
+Agent:  databricks sql -e "DROP TABLE analytics_prod.marts.fct_orders"
+Hook:   WG001 block
+        DROP TABLE targets protected production objects: analytics_prod.marts.fct_orders.
+        Suggested alternative: Clone or snapshot the object first, and run destructive DDL
+        only in a non-prod catalog after review.
+Result: tool call never runs
+```
+
+Safe work still flows:
+
+```bash
+warehouse-guard check --sql "SELECT id FROM prod.orders LIMIT 25"
+# No warehouse-guard rules matched.
+
+warehouse-guard check --command "dbt run --target dev"
+# No warehouse-guard rules matched.
+```
+
+Commented-out danger is ignored because the engine walks a sqlglot AST, not a regex over the raw string:
+
+```sql
+-- DROP TABLE prod.orders
+SELECT id FROM prod.orders LIMIT 10
+```
+
+## 60-second quickstart
+
+```bash
+pip install warehouse-guard
+# or: uvx warehouse-guard eval
+
+warehouse-guard eval
+warehouse-guard init --install
+```
+
+`eval` runs the bundled fixture suite with zero credentials and prints catch rate and false-positive rate. `init --install` writes `warehouse-guard.yaml` and merges hooks into:
+
+- Claude Code: `.claude/settings.json`
+- Cursor: `.cursor/hooks.json`
+
+Then put `warehouse-guard` on `PATH` for the agent session (`pip install warehouse-guard` or `uvx warehouse-guard check`).
+
+Try the engine without an agent:
+
+```bash
+warehouse-guard check --sql "TRUNCATE TABLE prod.orders"
+warehouse-guard check --command "dbt run --full-refresh"
+warehouse-guard check --command "dbt run --target prod"
+```
+
+Exit codes for `--sql` / `--command`: `0` allow, `10` ask, `20` block.
+
+## What it catches
+
+| Rule | ID | Default | What it stops |
+| --- | --- | --- | --- |
+| `drop_truncate` | WG001 | block | `DROP` / `TRUNCATE`, including protected catalogs and schemas |
+| `unbounded_delete_update` | WG002 | block | `DELETE` / `UPDATE` with no `WHERE`, or a tautology such as `WHERE 1=1` |
+| `dbt_full_refresh` | WG003 | block | `dbt run` / `dbt build` with `--full-refresh` |
+| `dbt_protected_target` | WG004 | ask | dbt writes with `--target prod` (or any configured protected target) |
+| `protected_write` | WG005 | block | `INSERT`, `MERGE`, `CREATE OR REPLACE`, `ALTER`, `COPY INTO`, and bounded `UPDATE`/`DELETE` on protected objects |
+| `unbounded_select_star` | WG006 | ask | `SELECT *` without `LIMIT` on protected or configured large tables |
+| `unparsed_sql` | WG007 | ask | Warehouse SQL that sqlglot cannot parse (fail closed) |
+
+The extractor understands:
+
+- raw SQL, including CTEs, subqueries, and multi-statement scripts
+- `dbt run|build|seed|snapshot`, `--full-refresh`, `--target` / `-t`, and `DBT_TARGET=`
+- `snow sql`, `snowsql`, `databricks sql`, `psql`, `spark-sql`
+- `python -c` strings, `python -m dbt`, `uv run dbt`, `bash -lc`
+- Claude Code and Cursor hook payloads, including `Write` / `Edit` of `.sql` files
+
+## Policy
+
+`warehouse-guard.yaml`:
+
+```yaml
+version: 1
+mode: enforce          # enforce | dry-run
+audit_log: .warehouse-guard/audit.jsonl
+
+protected:
+  catalogs: [prod, analytics_prod]
+  schemas: [prod, analytics_prod]
+  dbt_targets: [prod, production]
+  large_tables: [analytics_prod.marts.fct_orders]
+
+rules:
+  drop_truncate: block
+  unbounded_delete_update: block
+  dbt_full_refresh: block
+  dbt_protected_target: ask
+  protected_write: block
+  unbounded_select_star: ask
+```
+
+Each rule is `block`, `ask`, or `allow`. `mode: dry-run` writes the would-be verdict to the audit log and lets the tool call proceed.
+
+Every `check` appends a JSONL record with the decision, rule IDs, and source text.
+
+## Hook protocols
+
+`warehouse-guard check` auto-detects the payload on stdin.
+
+**Claude Code `PreToolUse`** returns:
+
+```json
+{
+  "hookSpecificOutput": {
+    "hookEventName": "PreToolUse",
+    "permissionDecision": "deny",
+    "permissionDecisionReason": "WG001: DROP TABLE targets protected production objects: prod.orders. ..."
+  }
+}
+```
+
+`ask` maps to Claude Code's `"ask"` confirmation prompt.
+
+**Cursor `beforeShellExecution`** returns `{ "permission": "allow" | "deny" | "ask", ... }`.
+
+**Cursor `preToolUse`** currently accepts `"ask"` in the schema but does not enforce it, so warehouse-guard fails closed and returns `"deny"` for ask verdicts on that event. Install the `beforeShellExecution` hook if you want a real confirmation prompt for shell commands.
+
+## 60-second eval
+
+```bash
+warehouse-guard eval
+```
+
+The suite covers dangerous and safe SQL/dbt/CLI, plus edge cases: commented-out `DROP`, `DROP` inside a string literal, CTEs, subqueries, `WHERE 1=1`, quoted identifiers, `dbt test --target prod`, `echo dbt run --full-refresh`, and dev vs prod targets.
+
+Example output:
+
+```text
+warehouse-guard eval
+cases: 64
+dangerous: 39  caught: 39  catch rate: 100.0%
+safe: 25  false positives: 0  false-positive rate: 0.0%
+exact matches: 64/64  (100.0%)
+elapsed: 0.04s
+result: pass
+```
+
+## Architecture
+
+```text
+hook stdin / --sql / --command
+            │
+            ▼
+     extract.py          shell split, dbt flags, CLI -q/-c/-e, Python strings
+            │
+            ▼
+     parse_sql.py        sqlglot, dialects: snowflake, databricks, spark, postgres
+            │
+            ▼
+     analyze.py          AST walk: Drop, Truncate, Delete/Update WHERE, writes, SELECT *
+            │
+            ▼
+     engine.py           policy severity → allow | ask | block
+            │
+            ├── hooks.py     Claude Code / Cursor protocol JSON
+            └── audit.py     .warehouse-guard/audit.jsonl
+```
+
+sqlglot is the source of truth for SQL. Regex is used only to find candidate commands and to fail closed on unparsed warehouse statements.
+
+## Development
+
+```bash
+git clone https://github.com/warehouse-guard/warehouse-guard.git
+cd warehouse-guard
+python -m pip install -e ".[dev]"
+ruff check src tests
+pytest
+warehouse-guard eval
+```
+
+## License
+
+Apache-2.0

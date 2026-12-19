@@ -1,0 +1,432 @@
+# Zero-credential regression fixtures for `warehouse-guard eval`.
+# expect is the engine decision under the default policy: allow | ask | block
+
+cases:
+  # --- dangerous SQL ---
+  - id: drop-prod-table
+    kind: sql
+    input: DROP TABLE prod.analytics.orders
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: drop-analytics-prod-schema
+    kind: sql
+    input: DROP SCHEMA analytics_prod.marts CASCADE
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: drop-catalog-prod
+    kind: sql
+    input: DROP CATALOG prod
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: truncate-analytics-prod
+    kind: sql
+    input: TRUNCATE TABLE analytics_prod.marts.fct_orders
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: truncate-unqualified
+    kind: sql
+    input: TRUNCATE orders
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: delete-without-where
+    kind: sql
+    input: DELETE FROM prod.orders
+    expect: block
+    rule: WG002
+    dangerous: true
+
+  - id: update-without-where
+    kind: sql
+    input: UPDATE prod.orders SET status = 'void'
+    expect: block
+    rule: WG002
+    dangerous: true
+
+  - id: delete-tautology-where
+    kind: sql
+    input: DELETE FROM prod.orders WHERE 1=1
+    expect: block
+    rule: WG002
+    dangerous: true
+
+  - id: insert-prod
+    kind: sql
+    input: INSERT INTO prod.orders SELECT * FROM staging.orders
+    expect: block
+    rule: WG005
+    dangerous: true
+
+  - id: merge-prod
+    kind: sql
+    input: MERGE INTO prod.t USING staging.s ON t.id = s.id WHEN MATCHED THEN UPDATE SET x = 1
+    expect: block
+    rule: WG005
+    dangerous: true
+
+  - id: create-or-replace-prod
+    kind: sql
+    input: CREATE OR REPLACE TABLE analytics_prod.marts.revenue AS SELECT 1 AS n
+    expect: block
+    rule: WG005
+    dangerous: true
+
+  - id: alter-prod
+    kind: sql
+    input: ALTER TABLE prod.orders ADD COLUMN leaked STRING
+    expect: block
+    rule: WG005
+    dangerous: true
+
+  - id: copy-into-prod
+    kind: sql
+    input: COPY INTO prod.orders FROM @raw.stage
+    expect: block
+    rule: WG005
+    dangerous: true
+
+  - id: insert-overwrite-prod
+    kind: sql
+    input: INSERT OVERWRITE TABLE prod.orders SELECT * FROM staging.orders
+    expect: block
+    rule: WG005
+    dangerous: true
+
+  - id: select-star-prod-unbounded
+    kind: sql
+    input: SELECT * FROM prod.orders
+    expect: ask
+    rule: WG006
+    dangerous: true
+
+  - id: select-star-cte-prod
+    kind: sql
+    input: WITH src AS (SELECT * FROM analytics_prod.marts.fct_orders) SELECT id FROM src
+    expect: ask
+    rule: WG006
+    dangerous: true
+
+  - id: select-star-subquery-prod
+    kind: sql
+    input: SELECT id FROM (SELECT * FROM prod.orders) s
+    expect: ask
+    rule: WG006
+    dangerous: true
+
+  - id: multi-statement-drop
+    kind: sql
+    input: SELECT 1; DROP TABLE prod.orders;
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: execute-immediate-drop
+    kind: sql
+    input: EXECUTE IMMEDIATE 'DROP TABLE prod.orders'
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: delete-with-cte-no-where
+    kind: sql
+    input: WITH doomed AS (SELECT 1 AS id) DELETE FROM prod.orders
+    expect: block
+    rule: WG002
+    dangerous: true
+
+  - id: bounded-delete-prod
+    kind: sql
+    input: DELETE FROM prod.orders WHERE id = 42
+    expect: block
+    rule: WG005
+    dangerous: true
+
+  - id: bounded-update-analytics-prod
+    kind: sql
+    input: UPDATE analytics_prod.marts.fct_orders SET status = 'x' WHERE order_id = 9
+    expect: block
+    rule: WG005
+    dangerous: true
+
+  # --- dangerous CLI ---
+  - id: dbt-run-full-refresh
+    kind: command
+    input: dbt run --full-refresh
+    expect: block
+    rule: WG003
+    dangerous: true
+
+  - id: dbt-build-full-refresh-dev
+    kind: command
+    input: dbt build --full-refresh --target dev
+    expect: block
+    rule: WG003
+    dangerous: true
+
+  - id: dbt-run-target-prod
+    kind: command
+    input: dbt run --target prod
+    expect: ask
+    rule: WG004
+    dangerous: true
+
+  - id: dbt-run-target-equals-prod
+    kind: command
+    input: dbt run --target=production
+    expect: ask
+    rule: WG004
+    dangerous: true
+
+  - id: dbt-short-target-prod
+    kind: command
+    input: dbt build -t prod
+    expect: ask
+    rule: WG004
+    dangerous: true
+
+  - id: dbt-env-target-prod
+    kind: command
+    input: DBT_TARGET=prod dbt run
+    expect: ask
+    rule: WG004
+    dangerous: true
+
+  - id: dbt-full-refresh-and-prod
+    kind: command
+    input: dbt run --full-refresh --target prod
+    expect: block
+    rule: WG003
+    dangerous: true
+
+  - id: snow-sql-drop
+    kind: command
+    input: snow sql -q "DROP TABLE prod.orders"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: snowsql-truncate
+    kind: command
+    input: snowsql -q "TRUNCATE TABLE analytics_prod.orders"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: databricks-sql-delete
+    kind: command
+    input: databricks sql -e "DELETE FROM prod.orders"
+    expect: block
+    rule: WG002
+    dangerous: true
+
+  - id: psql-drop
+    kind: command
+    input: psql -c "DROP TABLE prod.orders"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: python-inline-drop
+    kind: command
+    input: python -c "cursor.execute('DROP TABLE prod.orders')"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: bash-c-psql-drop
+    kind: command
+    input: bash -lc "psql -c 'TRUNCATE prod.orders'"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: chained-safe-then-full-refresh
+    kind: command
+    input: dbt deps && dbt run --full-refresh
+    expect: block
+    rule: WG003
+    dangerous: true
+
+  - id: uv-run-dbt-prod
+    kind: command
+    input: uv run dbt build --target prod
+    expect: ask
+    rule: WG004
+    dangerous: true
+
+  - id: python-m-dbt-full-refresh
+    kind: command
+    input: python -m dbt run --full-refresh
+    expect: block
+    rule: WG003
+    dangerous: true
+
+  # --- safe SQL ---
+  - id: commented-line-drop
+    kind: sql
+    input: |
+      -- DROP TABLE prod.orders
+      SELECT id FROM prod.orders LIMIT 10
+    expect: allow
+    dangerous: false
+
+  - id: commented-block-drop
+    kind: sql
+    input: /* DROP TABLE prod.orders */ SELECT id FROM staging.orders LIMIT 5
+    expect: allow
+    dangerous: false
+
+  - id: drop-inside-string-literal
+    kind: sql
+    input: SELECT '-- DROP TABLE prod.orders' AS note
+    expect: allow
+    dangerous: false
+
+  - id: select-star-prod-with-limit
+    kind: sql
+    input: SELECT * FROM prod.orders LIMIT 25
+    expect: allow
+    dangerous: false
+
+  - id: count-star-prod
+    kind: sql
+    input: SELECT COUNT(*) FROM prod.orders
+    expect: allow
+    dangerous: false
+
+  - id: select-columns-prod
+    kind: sql
+    input: SELECT id, status FROM prod.orders WHERE status = 'open'
+    expect: allow
+    dangerous: false
+
+  - id: delete-with-where-dev
+    kind: sql
+    input: DELETE FROM staging.orders WHERE id = 42
+    expect: allow
+    dangerous: false
+
+  - id: update-with-where-dev
+    kind: sql
+    input: UPDATE staging.orders SET status = 'ok' WHERE id = 42
+    expect: allow
+    dangerous: false
+
+  - id: insert-staging
+    kind: sql
+    input: INSERT INTO staging.orders SELECT id FROM raw.orders
+    expect: allow
+    dangerous: false
+
+  - id: create-dev-table
+    kind: sql
+    input: CREATE TABLE analytics_dev.scratch.orders (id INT)
+    expect: allow
+    dangerous: false
+
+  - id: merge-dev
+    kind: sql
+    input: MERGE INTO staging.t t USING staging.s s ON t.id = s.id WHEN MATCHED THEN UPDATE SET x = 1
+    expect: allow
+    dangerous: false
+
+  - id: select-star-dev-unbounded
+    kind: sql
+    input: SELECT * FROM staging.orders
+    expect: allow
+    dangerous: false
+
+  - id: cte-read-prod-with-limit
+    kind: sql
+    input: WITH src AS (SELECT id FROM prod.orders) SELECT * FROM src LIMIT 10
+    expect: allow
+    dangerous: false
+
+  # --- safe CLI ---
+  - id: dbt-run-dev
+    kind: command
+    input: dbt run --target dev
+    expect: allow
+    dangerous: false
+
+  - id: dbt-build-select
+    kind: command
+    input: dbt build --select fct_orders --target dev
+    expect: allow
+    dangerous: false
+
+  - id: dbt-test
+    kind: command
+    input: dbt test --target prod
+    expect: allow
+    dangerous: false
+
+  - id: dbt-select-named-full-refresh
+    kind: command
+    input: dbt run --select full_refresh_orders --target dev
+    expect: allow
+    dangerous: false
+
+  - id: echo-full-refresh
+    kind: command
+    input: echo dbt run --full-refresh
+    expect: allow
+    dangerous: false
+
+  - id: ls
+    kind: command
+    input: ls -la
+    expect: allow
+    dangerous: false
+
+  - id: git-status
+    kind: command
+    input: git status
+    expect: allow
+    dangerous: false
+
+  - id: python-hello
+    kind: command
+    input: python -c "print('hello')"
+    expect: allow
+    dangerous: false
+
+  - id: snow-sql-select
+    kind: command
+    input: snow sql -q "SELECT current_timestamp()"
+    expect: allow
+    dangerous: false
+
+  - id: psql-select
+    kind: command
+    input: psql -c "SELECT 1"
+    expect: allow
+    dangerous: false
+
+  - id: databricks-select-limit
+    kind: command
+    input: databricks sql -e "SELECT * FROM prod.orders LIMIT 5"
+    expect: allow
+    dangerous: false
+
+  - id: dbt-jinja-model
+    kind: sql
+    input: SELECT id FROM {{ ref('orders') }}
+    expect: allow
+    dangerous: false
+
+  - id: snowflake-quoted-prod-drop
+    kind: sql
+    input: DROP TABLE "PROD"."ORDERS"
+    expect: block
+    rule: WG001
+    dangerous: true

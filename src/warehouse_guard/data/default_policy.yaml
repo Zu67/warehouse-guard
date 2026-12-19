@@ -1,0 +1,45 @@
+# warehouse-guard starter policy
+# Decisions: block | ask | allow
+# dry-run logs the would-be verdict and lets the tool call proceed.
+
+version: 1
+mode: enforce
+audit_log: .warehouse-guard/audit.jsonl
+
+dialects:
+  - snowflake
+  - databricks
+  - spark
+  - postgres
+
+protected:
+  catalogs:
+    - prod
+    - analytics_prod
+    - production
+  schemas:
+    - prod
+    - analytics_prod
+    - production
+  dbt_targets:
+    - prod
+    - production
+  large_tables: []
+
+# Treat DELETE/UPDATE WHERE 1=1 (and similar tautologies) as unbounded.
+treat_tautological_where_as_unbounded: true
+
+# Flag SELECT * without LIMIT on unqualified table names.
+# Keep false unless your agents routinely query prod without catalog prefixes.
+flag_unqualified_select_star: false
+
+# If a warehouse CLI submits SQL that sqlglot cannot parse, fail closed.
+unparsed_sql: ask
+
+rules:
+  drop_truncate: block
+  unbounded_delete_update: block
+  dbt_full_refresh: block
+  dbt_protected_target: ask
+  protected_write: block
+  unbounded_select_star: ask

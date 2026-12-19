@@ -1,0 +1,74 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "warehouse-guard"
+version = "0.1.0"
+description = "Hook-enforced SQL and CLI guardrails for Claude Code and Cursor on Databricks, Snowflake, and dbt."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "warehouse-guard contributors" }]
+keywords = [
+  "claude-code",
+  "cursor",
+  "databricks",
+  "snowflake",
+  "dbt",
+  "sql",
+  "guardrails",
+  "hooks",
+  "sqlglot",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Database",
+  "Topic :: Security",
+  "Topic :: Software Development :: Quality Assurance",
+  "Typing :: Typed",
+]
+dependencies = [
+  "sqlglot>=26.0.0",
+  "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+warehouse-guard = "warehouse_guard.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/warehouse-guard/warehouse-guard"
+Issues = "https://github.com/warehouse-guard/warehouse-guard/issues"
+Documentation = "https://github.com/warehouse-guard/warehouse-guard#readme"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+warehouse_guard = ["py.typed", "data/*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

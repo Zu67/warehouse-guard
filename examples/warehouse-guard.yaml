@@ -1,0 +1,26 @@
+# Example policy for a team that treats analytics_prod as production
+# and wants unbounded SELECT * to require confirmation.
+
+version: 1
+mode: enforce
+audit_log: .warehouse-guard/audit.jsonl
+
+protected:
+  catalogs:
+    - prod
+    - analytics_prod
+  schemas:
+    - prod
+    - analytics_prod
+  dbt_targets:
+    - prod
+  large_tables:
+    - analytics_prod.marts.fct_orders
+
+rules:
+  drop_truncate: block
+  unbounded_delete_update: block
+  dbt_full_refresh: block
+  dbt_protected_target: ask
+  protected_write: block
+  unbounded_select_star: ask
