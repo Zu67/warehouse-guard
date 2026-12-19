@@ -116,9 +116,13 @@ def test_hook_json_roundtrip_is_serializable(policy):
 _FAKE_JINJA_DROP = "SELECT '{{' AS a; DROP TABLE prod.orders; SELECT '}}' AS b"
 _COMMENT_JINJA_DROP = "SELECT 1 /* {{ */; DROP TABLE prod.orders; /* }} */"
 _PRE_HOOK_DROP = "{{ config(pre_hook='DROP TABLE prod.orders') }} SELECT 1"
+_BACKSLASH_JINJA_DROP = r"SELECT 'a\'; SELECT '{{' AS a; DROP TABLE prod.orders; SELECT '}}' AS b; SELECT 'b\'"
 
 
-@pytest.mark.parametrize("sql", [_FAKE_JINJA_DROP, _COMMENT_JINJA_DROP, _PRE_HOOK_DROP])
+@pytest.mark.parametrize(
+    "sql",
+    [_FAKE_JINJA_DROP, _COMMENT_JINJA_DROP, _PRE_HOOK_DROP, _BACKSLASH_JINJA_DROP],
+)
 def test_claude_bash_blocks_jinja_bypass_attempts(policy, sql):
     payload = {
         "hook_event_name": "PreToolUse",
@@ -133,7 +137,10 @@ def test_claude_bash_blocks_jinja_bypass_attempts(policy, sql):
     assert response["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
-@pytest.mark.parametrize("sql", [_FAKE_JINJA_DROP, _COMMENT_JINJA_DROP, _PRE_HOOK_DROP])
+@pytest.mark.parametrize(
+    "sql",
+    [_FAKE_JINJA_DROP, _COMMENT_JINJA_DROP, _PRE_HOOK_DROP, _BACKSLASH_JINJA_DROP],
+)
 def test_claude_write_blocks_jinja_bypass_attempts(policy, sql):
     payload = {
         "hook_event_name": "PreToolUse",
@@ -145,7 +152,10 @@ def test_claude_write_blocks_jinja_bypass_attempts(policy, sql):
     assert verdict.primary.rule_id == "WG001"
 
 
-@pytest.mark.parametrize("sql", [_FAKE_JINJA_DROP, _COMMENT_JINJA_DROP, _PRE_HOOK_DROP])
+@pytest.mark.parametrize(
+    "sql",
+    [_FAKE_JINJA_DROP, _COMMENT_JINJA_DROP, _PRE_HOOK_DROP, _BACKSLASH_JINJA_DROP],
+)
 def test_cursor_shell_blocks_jinja_bypass_attempts(policy, sql):
     payload = {"command": f"databricks sql -e {sql!r}", "cwd": "/tmp", "sandbox": False}
     verdict = evaluate_hook(payload, policy=policy)

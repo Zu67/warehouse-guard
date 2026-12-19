@@ -761,6 +761,33 @@ cases:
     rule: WG001
     dangerous: true
 
+  - id: fake-jinja-backslash-quote-braces
+    kind: sql
+    input: "SELECT 'a\\'; SELECT '{{' AS a; DROP TABLE prod.orders; SELECT '}}' AS b; SELECT 'b\\'"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: fake-jinja-backslash-quote-percent
+    kind: sql
+    input: "SELECT 'a\\'; SELECT '{%' AS a; DROP TABLE prod.orders; SELECT '%}' AS b; SELECT 'b\\'"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: fake-jinja-backslash-quote-hash
+    kind: sql
+    input: "SELECT 'a\\'; SELECT '{#' AS a; TRUNCATE TABLE prod.fct_orders; SELECT '#}' AS b; SELECT 'b\\'"
+    expect: block
+    rule: WG001
+    dangerous: true
+
+  - id: jinja-comment-quoted-drop-is-ignored
+    kind: sql
+    input: "{# 'DROP TABLE prod.orders' #} SELECT 1"
+    expect: allow
+    dangerous: false
+
   - id: dbt-select-dash-f-is-not-full-refresh
     kind: command
     input: dbt run -s -f --target dev

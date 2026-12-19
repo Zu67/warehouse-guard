@@ -31,11 +31,16 @@ def contains_jinja(text: str) -> bool:
     return "{{" in text or "{%" in text or "{#" in text
 
 
-def mask_jinja(text: str) -> str:
-    """Replace Jinja tags with SQL-safe placeholders. Newlines are preserved."""
+def mask_jinja(text: str, *, backslash_escapes: bool = True) -> str:
+    """Replace Jinja tags with SQL-safe placeholders. Newlines are preserved.
+
+    ``backslash_escapes=True`` treats ``\\'`` as an escaped quote (Snowflake,
+    MySQL, Spark). ``False`` follows standard SQL (Postgres, DuckDB): a quote
+    ends the literal even when preceded by a backslash, and only ``''`` escapes.
+    """
     if not contains_jinja(text):
         return text
-    spans = _scan(text)
+    spans = _scan(text, backslash_escapes=backslash_escapes)
     if not spans:
         return text
     out: list[str] = []
@@ -48,21 +53,38 @@ def mask_jinja(text: str) -> str:
     return "".join(out)
 
 
-def _skip_sql_string(text: str, start: int) -> int:
+def mask_jinja_variants(text: str) -> list[str]:
+    """Masked SQL under both quote-escape conventions, deduplicated.
+
+    Warehouse dialects disagree on ``\\'``. Analyzing every variant means a
+    fake Jinja delimiter that only lines up under one convention cannot hide
+    a ``DROP`` that is real under the other.
+    """
+    if not contains_jinja(text):
+        return [text]
+    variants: list[str] = []
+    for backslash_escapes in (False, True):
+        masked = mask_jinja(text, backslash_escapes=backslash_escapes)
+        if masked not in variants:
+            variants.append(masked)
+    return variants
+
+
+def _skip_sql_string(text: str, start: int, *, backslash_escapes: bool) -> int:
     """Return the index after a SQL quoted literal starting at ``start``."""
     quote = text[start]
     n = len(text)
     i = start + 1
     while i < n:
         ch = text[i]
+        if backslash_escapes and ch == "\\" and i + 1 < n:
+            i += 2
+            continue
         if ch == quote:
             if i + 1 < n and text[i + 1] == quote:
                 i += 2
                 continue
             return i + 1
-        if ch == "\\" and i + 1 < n:
-            i += 2
-            continue
         i += 1
     return n
 
@@ -78,7 +100,7 @@ def _skip_dollar_quote(text: str, start: int) -> int | None:
     return end + len(tag)
 
 
-def _scan(text: str) -> list[tuple[int, int, str, str]]:
+def _scan(text: str, *, backslash_escapes: bool) -> list[tuple[int, int, str, str]]:
     """Find Jinja tags that appear in SQL text, not inside SQL strings/comments."""
     spans: list[tuple[int, int, str, str]] = []
     i = 0
@@ -103,7 +125,7 @@ def _scan(text: str) -> list[tuple[int, int, str, str]]:
                 i = skipped
                 continue
         if ch in {"'", '"', "`"}:
-            i = _skip_sql_string(text, i)
+            i = _skip_sql_string(text, i, backslash_escapes=backslash_escapes)
             continue
         if ch != "{":
             i += 1
@@ -236,11 +258,11 @@ def _emit_sql_snippets(snippets: list[str], raw: str) -> str:
 
 
 def _replacement(kind: str, body: str, raw: str) -> str:
+    if kind == "comment":
+        return _spaces(raw)
     snippets = _sql_snippets_in_tag(body)
     if snippets:
         return _emit_sql_snippets(snippets, raw)
-    if kind == "comment":
-        return _spaces(raw)
     if kind == "statement":
         inner = body
         if inner.startswith("{%-"):

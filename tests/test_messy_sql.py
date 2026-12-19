@@ -207,6 +207,11 @@ def test_hook_write_of_ordinary_incremental_model_is_allowed(policy):
     assert verdict.decision == "allow"
 
 
+def test_jinja_comment_with_drop_string_is_allowed(policy):
+    verdict = evaluate("{# 'DROP TABLE prod.orders' #} SELECT 1", policy=policy)
+    assert verdict.decision == "allow"
+
+
 def test_undrop_does_not_crash(policy):
     verdict = evaluate("UNDROP TABLE prod.orders", policy=policy)
     assert verdict.decision == "allow"
@@ -229,6 +234,9 @@ def test_undrop_does_not_crash(policy):
         "{{ config(pre_hook='DROP TABLE prod.orders', post_hook='TRUNCATE TABLE prod.fct_orders') }}",
         "{% do run_query('DROP TABLE prod.orders') %}",
         "{{ run_query('TRUNCATE TABLE prod.fct_orders') }}",
+        r"SELECT 'a\'; SELECT '{{' AS a; DROP TABLE prod.orders; SELECT '}}' AS b; SELECT 'b\'",
+        r"SELECT 'a\'; SELECT '{%' AS a; DROP TABLE prod.orders; SELECT '%}' AS b; SELECT 'b\'",
+        r"SELECT 'a\'; SELECT '{#' AS a; TRUNCATE TABLE prod.fct_orders; SELECT '#}' AS b; SELECT 'b\'",
     ],
 )
 def test_destructive_sql_survives_fake_or_inner_jinja(policy, sql):

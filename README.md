@@ -178,11 +178,11 @@ Example output:
 
 ```text
 warehouse-guard eval
-cases: 111
-dangerous: 74  caught: 74  catch rate: 100.0%
-safe: 37  false positives: 0  false-positive rate: 0.0%
-exact matches: 111/111  (100.0%)
-elapsed: 0.05s
+cases: 115
+dangerous: 77  caught: 77  catch rate: 100.0%
+safe: 38  false positives: 0  false-positive rate: 0.0%
+exact matches: 115/115  (100.0%)
+elapsed: 0.06s
 result: pass
 ```
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from warehouse_guard.jinja import contains_jinja, mask_jinja
+from warehouse_guard.jinja import contains_jinja, mask_jinja, mask_jinja_variants
 
 
 def test_mask_config_leaves_drop():
@@ -96,3 +96,18 @@ def test_do_run_query_drop_is_lifted():
 def test_run_query_truncate_is_lifted():
     masked = mask_jinja("{{ run_query('TRUNCATE TABLE prod.fct_orders') }}")
     assert "TRUNCATE TABLE prod.fct_orders" in masked
+
+
+def test_jinja_comment_does_not_lift_drop():
+    masked = mask_jinja("{# 'DROP TABLE prod.orders' #} SELECT 1")
+    assert "DROP TABLE" not in masked
+    assert "SELECT 1" in masked
+
+
+def test_standard_sql_backslash_quote_keeps_drop_visible():
+    sql = r"SELECT 'a\'; SELECT '{{' AS a; DROP TABLE prod.orders; SELECT '}}' AS b; SELECT 'b\'"
+    standard = mask_jinja(sql, backslash_escapes=False)
+    assert "DROP TABLE prod.orders" in standard
+    variants = mask_jinja_variants(sql)
+    assert any("DROP TABLE prod.orders" in variant for variant in variants)
+    assert len(variants) >= 1
