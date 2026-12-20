@@ -18,6 +18,7 @@ from warehouse_guard.policy import load_policy
 from warehouse_guard.scan import (
     format_scan_text,
     infer_language,
+    policy_search_dir,
     scan_document,
     scan_result,
     worst_decision,
@@ -121,6 +122,9 @@ def cmd_scan(args: argparse.Namespace) -> int:
             return EXIT_ERROR
         try:
             text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            sys.stderr.write(f"warehouse-guard scan: cannot decode {path} as UTF-8: {exc}\n")
+            return EXIT_ERROR
         except OSError as exc:
             sys.stderr.write(f"warehouse-guard scan: {exc}\n")
             return EXIT_ERROR
@@ -133,7 +137,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
     files = []
     for path, text in documents:
         language = args.language or infer_language(path, text=text)
-        search_from = cwd if args.policy or args.cwd else Path(path).resolve().parent
+        search_from = policy_search_dir(path, cwd=cwd, explicit_policy=bool(args.policy))
         try:
             file_policy = policy if args.policy else load_policy(search_from=search_from)
         except (OSError, ValueError) as exc:

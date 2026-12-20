@@ -5,7 +5,9 @@ import {
   argsForExecutable,
   buildInitArgs,
   buildScanArgs,
+  defaultSpawn,
   executableCandidates,
+  scanCliCwd,
   isMissingBinary,
   looksLikeUnknownScan,
   parseSpawnedJson,
@@ -68,6 +70,35 @@ describe("CLI argument builders", () => {
       "--help",
     ]);
     assert.deepEqual(argsForExecutable("/usr/bin/warehouse-guard", ["scan"]), ["scan"]);
+  });
+
+  it("omits --cwd for on-disk files so nested policies apply", () => {
+    assert.equal(scanCliCwd("file", "/repo"), undefined);
+    const args = buildScanArgs({
+      filename: "/repo/models/orders.sql",
+      language: "sql",
+    });
+    assert.equal(args.includes("--cwd"), false);
+    assert.deepEqual(args, [
+      "scan",
+      "--stdin",
+      "--filename",
+      "/repo/models/orders.sql",
+      "--format",
+      "json",
+      "--language",
+      "sql",
+    ]);
+  });
+
+  it("passes --cwd only for untitled buffers", () => {
+    assert.equal(scanCliCwd("untitled", "/repo"), "/repo");
+    const args = buildScanArgs({
+      filename: "untitled.sql",
+      language: "sql",
+      cwd: "/repo",
+    });
+    assert.deepEqual(args.slice(-2), ["--cwd", "/repo"]);
   });
 
   it("prefers a configured executable path", () => {
@@ -157,7 +188,7 @@ describe("scanDocumentText", () => {
     };
     const result = await scanDocumentText(DEFAULT_CONFIG, {
       text: 'q = "SELECT 1"',
-      filename: "job.py",
+      filename: "/repo/models/job.py",
       language: "python",
       cwd: "/repo",
       spawnFn,
@@ -166,6 +197,30 @@ describe("scanDocumentText", () => {
     assert.equal(calls[0].args[0], "scan");
     assert.equal(calls[0].input, 'q = "SELECT 1"');
     assert.ok(calls[0].args.includes("python"));
+    assert.equal(calls[0].args.includes("--cwd"), false);
+  });
+
+  it("passes --cwd for untitled buffers only", async () => {
+    const calls: Array<{ args: string[] }> = [];
+    const spawnFn: SpawnFn = async (_command, args) => {
+      calls.push({ args });
+      return ok(
+        JSON.stringify({
+          version: 1,
+          tool: "warehouse-guard",
+          files: [{ path: "untitled.sql", language: "sql", diagnostics: [] }],
+        }),
+      );
+    };
+    await scanDocumentText(DEFAULT_CONFIG, {
+      text: "SELECT 1",
+      filename: "untitled.sql",
+      language: "sql",
+      cwd: "/repo",
+      cliCwd: "/repo",
+      spawnFn,
+    });
+    assert.deepEqual(calls[0].args.slice(-2), ["--cwd", "/repo"]);
   });
 
   it("falls back to check --sql when scan is unknown", async () => {
@@ -216,6 +271,27 @@ describe("scanDocumentText", () => {
         error.kind === "failed" &&
         /0\.1\.1/.test(error.message),
     );
+  });
+});
+
+describe("defaultSpawn", () => {
+  it("does not throw when the child exits before stdin is consumed", async () => {
+    const result = await defaultSpawn("node", ["-e", "process.exit(0)"], {
+      input: "x".repeat(50_000),
+      timeout: 5000,
+    });
+    assert.equal(result.status, 0);
+  });
+
+  it("kills a superseded in-flight process when the abort signal fires", async () => {
+    const controller = new AbortController();
+    const pending = defaultSpawn("node", ["-e", "setTimeout(() => {}, 10000)"], {
+      timeout: 15000,
+      signal: controller.signal,
+    });
+    controller.abort();
+    const result = await pending;
+    assert.equal(result.error?.code, "ABORT");
   });
 });
 

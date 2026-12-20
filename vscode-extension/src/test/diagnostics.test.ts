@@ -128,4 +128,37 @@ describe("diagnostics mapping", () => {
   it("rejects unknown JSON", () => {
     assert.throws(() => parseCliJson('{"hello":1}', "x.sql"), /did not contain/);
   });
+
+  it("does not shift the end column right on multiline spans", () => {
+    const draft = diagnosticToDraft({
+      rule_id: "WG001",
+      rule_name: "drop_truncate",
+      decision: "block",
+      severity: "error",
+      message: "DROP TABLE is blocked.",
+      range: {
+        start: { line: 2, column: 5 },
+        end: { line: 4, column: 1 },
+      },
+    });
+    assert.equal(draft.startLine, 2);
+    assert.equal(draft.startColumn, 5);
+    assert.equal(draft.endLine, 4);
+    assert.equal(draft.endColumn, 1);
+  });
+
+  it("still widens a zero-width single-line range", () => {
+    const draft = diagnosticToDraft({
+      rule_id: "WG001",
+      rule_name: "drop_truncate",
+      decision: "block",
+      severity: "error",
+      message: "DROP",
+      range: {
+        start: { line: 1, column: 1 },
+        end: { line: 1, column: 1 },
+      },
+    });
+    assert.equal(draft.endColumn, 2);
+  });
 });

@@ -27,6 +27,25 @@ PYTHON_SUFFIXES = {".py", ".pyw"}
 SCAN_SCHEMA_VERSION = 1
 
 
+def policy_search_dir(path: str, *, cwd: Path | None = None, explicit_policy: bool = False) -> Path:
+    """Directory to start ``warehouse-guard.yaml`` lookup from.
+
+    Nested policies live next to the file (or a parent), so search starts at
+    the document path rather than a workspace-root ``--cwd``. An explicit
+    ``--policy`` still uses ``cwd``.
+    """
+    base = Path(cwd) if cwd is not None else Path.cwd()
+    if explicit_policy:
+        return base
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        candidate = base / candidate
+    try:
+        return candidate.resolve().parent
+    except OSError:
+        return base
+
+
 def infer_language(path: str, explicit: str | None = None, text: str = "") -> str:
     if explicit in {"sql", "python"}:
         return explicit

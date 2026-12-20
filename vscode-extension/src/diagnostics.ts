@@ -38,7 +38,9 @@ function rangeToDraft(
   const startLine = Math.max(1, start?.line ?? 1);
   const startColumn = Math.max(1, start?.column ?? 1);
   const endLine = Math.max(startLine, end?.line ?? startLine);
-  const endColumn = Math.max(startColumn + 1, end?.column ?? startColumn + fallbackEndColumn);
+  const rawEndColumn = end?.column ?? (startLine === endLine ? startColumn + fallbackEndColumn : 1);
+  const endColumn =
+    startLine === endLine ? Math.max(startColumn + 1, rawEndColumn) : Math.max(1, rawEndColumn);
   return { startLine, startColumn, endLine, endColumn };
 }
 

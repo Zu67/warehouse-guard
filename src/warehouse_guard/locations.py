@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import io
 import re
+import tokenize
 from dataclasses import dataclass
 
 from warehouse_guard.models import Finding, SourceSpan
 from warehouse_guard.sqltext import WAREHOUSE_HINT_RE, looks_like_sql
+
+_FSTRING_START = getattr(tokenize, "FSTRING_START", None)
+_FSTRING_END = getattr(tokenize, "FSTRING_END", None)
 
 _RULE_NEEDLES: dict[str, tuple[str, ...]] = {
     "WG001": (r"\bDROP\b", r"\bTRUNCATE\b"),
@@ -186,56 +191,171 @@ class PythonSnippet:
 
 
 def extract_python_snippets(code: str) -> list[PythonSnippet]:
-    """Return SQL and warehouse-CLI string literals with file offsets."""
+    """Return SQL and warehouse-CLI string literals with file offsets.
+
+    Uses stdlib ``tokenize`` so comments (including apostrophes and quoted SQL)
+    are ignored, and so f-strings work on Python 3.10–3.13. Interpolations in
+    f-strings are replaced by same-length spaces so DROP/TRUNCATE still parse
+    while character offsets stay aligned with the source.
+    """
     snippets: list[PythonSnippet] = []
-    i = 0
-    n = len(code)
-    while i < n:
-        ch = code[i]
-        if ch in {"'", '"'}:
-            prefix_start = i
-            while prefix_start > 0 and code[prefix_start - 1].isalpha():
-                prefix_start -= 1
-            prefix = code[prefix_start:i].lower()
-            quote = ch
-            triple = code[i : i + 3] == quote * 3
-            content_start = i + (3 if triple else 1)
-            i = content_start
-            buf: list[str] = []
-            end = quote * 3 if triple else quote
-            while i < n:
-                if triple and code.startswith(end, i):
-                    break
-                if not triple and code[i] == quote:
-                    break
-                if code[i] == "\\" and i + 1 < n:
-                    buf.append(code[i + 1])
-                    i += 2
-                    continue
-                buf.append(code[i])
-                i += 1
-            content_end = i
-            if triple and code.startswith(end, i):
-                i += 3
-            elif i < n and code[i] == quote:
-                i += 1
-            text = "".join(buf)
-            if "f" in prefix:
-                continue
-            kind = _snippet_kind(text)
-            if kind:
-                snippets.append(
-                    PythonSnippet(
-                        text=text,
-                        start=content_start,
-                        end=content_end,
-                        span=span_from_offsets(code, content_start, content_end),
-                        kind=kind,
-                    )
-                )
+    tokens = _python_tokens(code)
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token.type == tokenize.STRING:
+            snippet = _snippet_from_envelope(
+                code,
+                token.start,
+                token.end,
+                is_fstring="f" in _string_prefix(token.string),
+            )
+            if snippet:
+                snippets.append(snippet)
+            index += 1
             continue
-        i += 1
+        if _FSTRING_START is not None and token.type == _FSTRING_START:
+            end_index = _matching_fstring_end(tokens, index)
+            end_token = tokens[end_index]
+            snippet = _snippet_from_envelope(code, token.start, end_token.end, is_fstring=True)
+            if snippet:
+                snippets.append(snippet)
+            index = end_index + 1
+            continue
+        index += 1
     return snippets
+
+
+def _python_tokens(code: str) -> list[tokenize.TokenInfo]:
+    tokens: list[tokenize.TokenInfo] = []
+    reader = io.StringIO(code).readline
+    try:
+        for token in tokenize.generate_tokens(reader):
+            tokens.append(token)
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        pass
+    return tokens
+
+
+def _matching_fstring_end(tokens: list[tokenize.TokenInfo], start: int) -> int:
+    if _FSTRING_START is None or _FSTRING_END is None:
+        return start
+    depth = 0
+    for index in range(start, len(tokens)):
+        if tokens[index].type == _FSTRING_START:
+            depth += 1
+        elif tokens[index].type == _FSTRING_END:
+            depth -= 1
+            if depth == 0:
+                return index
+    return len(tokens) - 1
+
+
+def _tok_offset(text: str, pos: tuple[int, int]) -> int:
+    line, column = pos
+    return line_col_to_offset(text, line, column + 1)
+
+
+def _string_prefix(raw: str) -> str:
+    index = 0
+    while index < len(raw) and raw[index] in "rRbBuUfF":
+        index += 1
+    return raw[:index].lower()
+
+
+def _parse_string_envelope(raw: str) -> tuple[str, int, int]:
+    """Return (prefix, content_start, content_end) relative to ``raw``."""
+    index = 0
+    while index < len(raw) and raw[index] in "rRbBuUfF":
+        index += 1
+    prefix = raw[:index]
+    if raw.startswith(('"""', "'''"), index):
+        quote = raw[index : index + 3]
+        start = index + 3
+        end = len(raw) - 3 if raw.endswith(quote) and len(raw) >= start + 3 else len(raw)
+        return prefix, start, end
+    quote = raw[index : index + 1]
+    start = index + 1
+    end = len(raw) - 1 if raw.endswith(quote) and len(raw) >= start + 1 else len(raw)
+    return prefix, start, max(start, end)
+
+
+def _mask_fstring_exprs(content: str) -> str:
+    """Replace ``{expr}`` interpolations with same-length spaces. ``{{`` / ``}}`` stay."""
+    out: list[str] = []
+    index = 0
+    n = len(content)
+    while index < n:
+        ch = content[index]
+        nxt = content[index + 1] if index + 1 < n else ""
+        if ch == "{" and nxt == "{":
+            out.append("{{")
+            index += 2
+            continue
+        if ch == "}" and nxt == "}":
+            out.append("}}")
+            index += 2
+            continue
+        if ch == "{":
+            depth = 1
+            cursor = index + 1
+            quote: str | None = None
+            while cursor < n and depth:
+                here = content[cursor]
+                if quote:
+                    if here == "\\" and cursor + 1 < n:
+                        cursor += 2
+                        continue
+                    if here == quote:
+                        quote = None
+                    cursor += 1
+                    continue
+                if here in {"'", '"'}:
+                    quote = here
+                    cursor += 1
+                    continue
+                if here == "{":
+                    depth += 1
+                elif here == "}":
+                    depth -= 1
+                cursor += 1
+            out.append(" " * (cursor - index))
+            index = cursor
+            continue
+        out.append(ch)
+        index += 1
+    return "".join(out)
+
+
+def _snippet_from_envelope(
+    code: str,
+    start_pos: tuple[int, int],
+    end_pos: tuple[int, int],
+    *,
+    is_fstring: bool,
+) -> PythonSnippet | None:
+    start = _tok_offset(code, start_pos)
+    end = _tok_offset(code, end_pos)
+    raw = code[start:end]
+    if not raw:
+        return None
+    prefix, rel_start, rel_end = _parse_string_envelope(raw)
+    if "b" in prefix.lower():
+        return None
+    content_start = start + rel_start
+    content_end = start + rel_end
+    content = code[content_start:content_end]
+    text = _mask_fstring_exprs(content) if is_fstring or "f" in prefix.lower() else content
+    kind = _snippet_kind(text)
+    if not kind:
+        return None
+    return PythonSnippet(
+        text=text,
+        start=content_start,
+        end=content_end,
+        span=span_from_offsets(code, content_start, content_end),
+        kind=kind,
+    )
 
 
 def _snippet_kind(text: str) -> str | None:

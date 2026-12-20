@@ -30,6 +30,16 @@
   "engines": {
     "vscode": "^1.85.0"
   },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "restrictedConfigurations": [
+        "warehouseGuard.executablePath",
+        "warehouseGuard.extraArgs"
+      ],
+      "description": "Executable path and extra CLI arguments are disabled in Restricted Mode."
+    }
+  },
   "main": "./dist/extension.js",
   "repository": {
     "type": "git",
@@ -112,7 +122,7 @@
         "warehouseGuard.policyPath": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Optional path to `warehouse-guard.yaml`. Empty searches the workspace as the CLI does."
+          "markdownDescription": "Optional path to `warehouse-guard.yaml`. Empty searches from the file's directory, then parent directories, as the CLI does."
         },
         "warehouseGuard.enableStatusBar": {
           "type": "boolean",

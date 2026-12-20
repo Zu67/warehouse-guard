@@ -4,7 +4,7 @@ import { delimiter } from "node:path";
 import { parseCliJson } from "./diagnostics";
 import type { GuardConfig, ScanResult } from "./types";
 
-export type GuardErrorKind = "missing" | "failed" | "parse" | "timeout";
+export type GuardErrorKind = "missing" | "failed" | "parse" | "timeout" | "aborted";
 
 export class GuardCliError extends Error {
   readonly kind: GuardErrorKind;
@@ -32,12 +32,26 @@ export interface SpawnOptions {
   input?: string;
   timeout?: number;
   env?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
 }
 
 export type SpawnFn = (command: string, args: string[], options: SpawnOptions) => Promise<SpawnResult>;
 
+function abortedResult(stdout: string, stderr: string): SpawnResult {
+  return {
+    stdout,
+    stderr,
+    status: null,
+    error: Object.assign(new Error("aborted"), { code: "ABORT" }),
+  };
+}
+
 export const defaultSpawn: SpawnFn = (command, args, options) =>
   new Promise((resolve) => {
+    if (options.signal?.aborted) {
+      resolve(abortedResult("", ""));
+      return;
+    }
     const child = spawn(command, args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
@@ -46,15 +60,27 @@ export const defaultSpawn: SpawnFn = (command, args, options) =>
     let stdout = "";
     let stderr = "";
     let settled = false;
+    const finish = (result: SpawnResult) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timer) {
+        clearTimeout(timer);
+      }
+      options.signal?.removeEventListener("abort", onAbort);
+      resolve(result);
+    };
+    const onAbort = () => {
+      child.kill();
+      finish(abortedResult(stdout, stderr));
+    };
+    options.signal?.addEventListener("abort", onAbort);
     const timer =
       options.timeout && options.timeout > 0
         ? setTimeout(() => {
-            if (settled) {
-              return;
-            }
-            settled = true;
             child.kill();
-            resolve({
+            finish({
               stdout,
               stderr: stderr || "warehouse-guard timed out",
               status: null,
@@ -71,30 +97,23 @@ export const defaultSpawn: SpawnFn = (command, args, options) =>
     child.stderr.on("data", (chunk: string) => {
       stderr += chunk;
     });
+    child.stdin.on("error", () => {
+      // Child may exit before stdin is fully written (EPIPE). Ignore.
+    });
     if (options.input != null) {
       child.stdin.end(options.input, "utf8");
     } else {
       child.stdin.end();
     }
     child.on("error", (error: NodeJS.ErrnoException) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      if (timer) {
-        clearTimeout(timer);
-      }
-      resolve({ stdout, stderr, status: null, error });
+      finish({ stdout, stderr, status: null, error });
     });
     child.on("close", (status) => {
-      if (settled) {
+      if (options.signal?.aborted) {
+        finish(abortedResult(stdout, stderr));
         return;
       }
-      settled = true;
-      if (timer) {
-        clearTimeout(timer);
-      }
-      resolve({ stdout, stderr, status });
+      finish({ stdout, stderr, status });
     });
   });
 
@@ -112,6 +131,10 @@ export function argsForExecutable(executable: string, cliArgs: string[]): string
     return ["-m", "warehouse_guard", ...cliArgs];
   }
   return cliArgs;
+}
+
+export function scanCliCwd(scheme: string, workspaceRoot?: string): string | undefined {
+  return scheme === "untitled" ? workspaceRoot : undefined;
 }
 
 export function buildScanArgs(options: {
@@ -190,6 +213,7 @@ export async function runGuardCommand(
     input?: string;
     spawnFn?: SpawnFn;
     env?: NodeJS.ProcessEnv;
+    signal?: AbortSignal;
   } = {},
 ): Promise<{ executable: string; result: SpawnResult }> {
   const spawnFn = options.spawnFn ?? defaultSpawn;
@@ -199,13 +223,20 @@ export async function runGuardCommand(
   let last: { executable: string; result: SpawnResult } | undefined;
 
   for (const executable of candidates) {
+    if (options.signal?.aborted) {
+      throw new GuardCliError("warehouse-guard scan aborted", "aborted");
+    }
     const result = await runOne(spawnFn, executable, cliArgs, {
       cwd: options.cwd,
       input: options.input,
       timeout,
       env,
+      signal: options.signal,
     });
     last = { executable, result };
+    if (result.error?.code === "ABORT" || options.signal?.aborted) {
+      throw new GuardCliError("warehouse-guard scan aborted", "aborted", result.stderr, result.status);
+    }
     if (result.error?.code === "ETIMEDOUT") {
       throw new GuardCliError(
         "warehouse-guard timed out",
@@ -242,7 +273,9 @@ export async function scanDocumentText(
     filename: string;
     language: "sql" | "python";
     cwd?: string;
+    cliCwd?: string;
     spawnFn?: SpawnFn;
+    signal?: AbortSignal;
   },
 ): Promise<ScanResult> {
   const scanArgs = buildScanArgs({
@@ -250,12 +283,13 @@ export async function scanDocumentText(
     language: options.language,
     policyPath: config.policyPath.trim() || undefined,
     extraArgs: config.extraArgs,
-    cwd: options.cwd,
+    cwd: options.cliCwd,
   });
   const first = await runGuardCommand(config, scanArgs, {
     cwd: options.cwd,
     input: options.text,
     spawnFn: options.spawnFn,
+    signal: options.signal,
   });
 
   if (looksLikeUnknownScan(first.result.stderr, first.result.stdout) && options.language !== "sql") {
@@ -275,12 +309,13 @@ export async function scanDocumentText(
       "--format",
       "json",
       ...(config.policyPath.trim() ? ["--policy", config.policyPath.trim()] : []),
-      ...(options.cwd ? ["--cwd", options.cwd] : []),
+      ...(options.cliCwd ? ["--cwd", options.cliCwd] : []),
       ...config.extraArgs,
     ];
     const fallback = await runGuardCommand(config, checkArgs, {
       cwd: options.cwd,
       spawnFn: options.spawnFn,
+      signal: options.signal,
     });
     return parseSpawnedJson(fallback.result, options.filename);
   }
@@ -289,6 +324,9 @@ export async function scanDocumentText(
 }
 
 export function parseSpawnedJson(result: SpawnResult, fallbackPath: string): ScanResult {
+  if (result.error?.code === "ABORT") {
+    throw new GuardCliError("warehouse-guard scan aborted", "aborted", result.stderr, result.status);
+  }
   if (result.error?.code === "ETIMEDOUT") {
     throw new GuardCliError("warehouse-guard timed out", "timeout", result.stderr, result.status);
   }

@@ -3,6 +3,7 @@ import * as vscode from "vscode";
 import { GuardCliError, runInit, scanDocumentText } from "./cli";
 import { readGuardConfig } from "./config";
 import { countBySeverity, draftsForPath, fileTypeEnabled, languageFromPath } from "./diagnostics";
+import { ScanSession, clampDraftToDocument, shouldApplyScan } from "./scanSession";
 import type { DiagnosticDraft, GuardConfig } from "./types";
 import { INSTALL_INSTRUCTIONS } from "./types";
 
@@ -15,6 +16,7 @@ let output: vscode.OutputChannel | undefined;
 let collection: vscode.DiagnosticCollection | undefined;
 let statusItem: vscode.StatusBarItem | undefined;
 let missingPrompted = false;
+const scanSession = new ScanSession();
 
 export function activate(context: vscode.ExtensionContext): void {
   output = vscode.window.createOutputChannel(OUTPUT_NAME);
@@ -55,6 +57,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.workspace.onDidCloseTextDocument((document) => {
+      scanSession.close(document.uri.toString());
       collection?.delete(document.uri);
       refreshStatus();
     }),
@@ -94,6 +97,7 @@ export function activate(context: vscode.ExtensionContext): void {
 }
 
 export function deactivate(): void {
+  scanSession.cancelAll();
   collection?.dispose();
   output?.dispose();
   statusItem?.dispose();
@@ -116,12 +120,26 @@ function log(message: string): void {
   output?.appendLine(`[${stamp}] ${message}`);
 }
 
-function toVsCodeDiagnostic(draft: DiagnosticDraft): vscode.Diagnostic {
+function documentIsOpen(uri: vscode.Uri): boolean {
+  return vscode.workspace.textDocuments.some((item) => item.uri.toString() === uri.toString());
+}
+
+function toVsCodeDiagnostic(draft: DiagnosticDraft, document: vscode.TextDocument): vscode.Diagnostic {
+  const clamped = clampDraftToDocument(
+    {
+      startLine: draft.startLine,
+      startColumn: draft.startColumn,
+      endLine: draft.endLine,
+      endColumn: draft.endColumn,
+    },
+    document.lineCount,
+    (line) => document.lineAt(line).text.length,
+  );
   const range = new vscode.Range(
-    Math.max(0, draft.startLine - 1),
-    Math.max(0, draft.startColumn - 1),
-    Math.max(0, draft.endLine - 1),
-    Math.max(0, draft.endColumn - 1),
+    Math.max(0, clamped.startLine - 1),
+    Math.max(0, clamped.startColumn - 1),
+    Math.max(0, clamped.endLine - 1),
+    Math.max(0, clamped.endColumn - 1),
   );
   const severity =
     draft.severity === "error"
@@ -153,11 +171,15 @@ async function scanUri(
   }
 
   const folder = workspaceFolderFor(document.uri);
-  const cwd = folder?.uri.fsPath;
+  const processCwd = folder?.uri.fsPath;
   const filename =
     document.uri.scheme === "untitled"
       ? `untitled.${language === "python" ? "py" : "sql"}`
       : document.uri.fsPath;
+  const cliCwd = document.uri.scheme === "untitled" ? processCwd : undefined;
+  const uriKey = document.uri.toString();
+  const { generation, signal } = scanSession.start(uriKey);
+  const capturedVersion = document.version;
 
   log(`Scanning ${filename} (${language})`);
   try {
@@ -165,10 +187,23 @@ async function scanUri(
       text: document.getText(),
       filename,
       language,
-      cwd,
+      cwd: processCwd,
+      cliCwd,
+      signal,
     });
+    if (
+      !shouldApplyScan({
+        generation,
+        currentGeneration: scanSession.current(uriKey),
+        capturedVersion,
+        currentVersion: document.version,
+        documentOpen: documentIsOpen(document.uri),
+      })
+    ) {
+      return;
+    }
     const drafts = draftsForPath(result, filename);
-    const diagnostics = drafts.map(toVsCodeDiagnostic);
+    const diagnostics = drafts.map((draft) => toVsCodeDiagnostic(draft, document));
     collection?.set(document.uri, diagnostics);
     const { errors, warnings } = countBySeverity(drafts);
     log(
@@ -179,6 +214,20 @@ async function scanUri(
     }
     refreshStatus();
   } catch (error) {
+    if (error instanceof GuardCliError && error.kind === "aborted") {
+      return;
+    }
+    if (
+      !shouldApplyScan({
+        generation,
+        currentGeneration: scanSession.current(uriKey),
+        capturedVersion,
+        currentVersion: document.version,
+        documentOpen: documentIsOpen(document.uri),
+      })
+    ) {
+      return;
+    }
     collection?.delete(document.uri);
     await handleCliError(error, options.interactive);
     refreshStatus();

@@ -4,7 +4,7 @@ import json
 
 from warehouse_guard.cli import main
 from warehouse_guard.locations import extract_python_snippets, offset_to_line_col, statement_ranges
-from warehouse_guard.scan import infer_language, scan_document, scan_sql_text, scan_text
+from warehouse_guard.scan import infer_language, policy_search_dir, scan_document, scan_sql_text, scan_text
 
 
 def test_scan_sql_drop_has_line_column_span(policy):
@@ -162,9 +162,75 @@ def test_offset_to_line_col_and_python_snippets():
     assert snippets[0].kind == "sql"
 
 
-def test_scan_skips_f_strings(policy):
-    code = 'q = f"DROP TABLE {name}"\n'
+def test_scan_flags_f_string_sql(policy):
+    for code in (
+        'q = f"DROP TABLE {name}"\n',
+        'q = f"DROP TABLE prod.orders"\n',
+        'spark.sql(f"DROP TABLE {name}")\n',
+        'q = rf"DROP TABLE prod.orders"\n',
+        "q = f'DROP TABLE {name}'\n",
+    ):
+        findings = scan_text(code, policy, path="job.py")
+        assert any(item.rule_id == "WG001" for item in findings), code
+        assert findings[0].span is not None
+        assert findings[0].span.start_line == 1
+
+
+def test_scan_python_comment_apostrophe_does_not_hide_sql(policy):
+    code = "# don't do this\nq = 'TRUNCATE TABLE prod.orders'\n"
+    findings = scan_text(code, policy, path="job.py")
+    assert any(item.rule_id == "WG001" for item in findings)
+    assert findings[0].span is not None
+    assert findings[0].span.start_line == 2
+
+
+def test_scan_python_quoted_sql_in_comment_is_ignored(policy):
+    code = '# example: "DROP TABLE prod.orders" is blocked\nq = "SELECT 1"\n'
+    snippets = extract_python_snippets(code)
+    assert all("DROP" not in item.text for item in snippets)
     assert scan_text(code, policy, path="job.py") == []
+
+
+def test_cli_scan_nested_policy_from_file_dir(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "warehouse-guard.yaml").write_text(
+        "rules:\n  drop_truncate: block\n",
+        encoding="utf-8",
+    )
+    nested = tmp_path / "models"
+    nested.mkdir()
+    (nested / "warehouse-guard.yaml").write_text(
+        "rules:\n  drop_truncate: allow\n  unbounded_delete_update: allow\n  protected_write: allow\n",
+        encoding="utf-8",
+    )
+    sql_path = nested / "orders.sql"
+    sql_path.write_text("DROP TABLE prod.orders;\n", encoding="utf-8")
+
+    assert policy_search_dir(str(sql_path), cwd=tmp_path) == nested.resolve()
+
+    # Nested policy must win even if --cwd is the workspace root.
+    code = main(["scan", str(sql_path), "--cwd", str(tmp_path)])
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert payload["files"][0]["diagnostics"] == []
+
+    root_sql = tmp_path / "drop.sql"
+    root_sql.write_text("DROP TABLE prod.orders;\n", encoding="utf-8")
+    code = main(["scan", str(root_sql), "--cwd", str(tmp_path)])
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 20
+    assert payload["files"][0]["diagnostics"][0]["rule_id"] == "WG001"
+
+
+def test_cli_scan_non_utf8_file_exits_cleanly(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "latin1.sql"
+    path.write_bytes("DROP TABLE prod.orders;".encode("latin-1") + b"\xff")
+    code = main(["scan", str(path)])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "UTF-8" in captured.err
+    assert captured.err.startswith("warehouse-guard scan:")
 
 
 class _Stdin:
