@@ -2,8 +2,8 @@
   "name": "warehouse-guard",
   "displayName": "warehouse-guard",
   "description": "Inline SQL, Python, and dbt guardrails for Databricks, Snowflake, and warehouse CLIs. Blocks DROP, TRUNCATE, unbounded DELETE/UPDATE, dbt --full-refresh, and production writes — powered by the warehouse-guard CLI.",
-  "version": "0.1.0",
-  "publisher": "warehouse-guard",
+  "version": "0.1.1",
+  "publisher": "zu67",
   "license": "Apache-2.0",
   "icon": "media/icon.png",
   "galleryBanner": {

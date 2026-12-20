@@ -222,7 +222,7 @@ The editor never reimplements the rules. It runs `warehouse-guard scan` (JSON di
 ```bash
 pip install warehouse-guard          # 0.1.1+ for `scan`
 cd vscode-extension && npm install && npm run package
-cursor --install-extension warehouse-guard-0.1.0.vsix
+cursor --install-extension warehouse-guard-0.1.1.vsix
 ```
 
 Install from the VS Code Marketplace or Open VSX once published, or sideload the `.vsix`. If the CLI is not on `PATH`, set `warehouseGuard.executablePath`. Details, settings, and commands: [`vscode-extension/README.md`](vscode-extension/README.md).
