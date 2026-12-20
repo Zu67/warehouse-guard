@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Publisher is `zu67` (extension id `zu67.warehouse-guard`)
+- Version aligned with the Python package `0.1.1`
+
 ## 0.1.0
 
 - Initial VS Code / Cursor (Open VSX) extension

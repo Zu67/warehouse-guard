@@ -8,8 +8,8 @@ Works in **VS Code**, **Cursor**, and other Open VSX-compatible editors.
 
 1. Install the extension from the [VS Code Marketplace](https://marketplace.visualstudio.com/), [Open VSX](https://open-vsx.org/), or a `.vsix`:
    ```bash
-   cursor --install-extension warehouse-guard-0.1.0.vsix
-   # or: code --install-extension warehouse-guard-0.1.0.vsix
+   cursor --install-extension warehouse-guard-0.1.1.vsix
+   # or: code --install-extension warehouse-guard-0.1.1.vsix
    ```
 2. Install the CLI (required):
    ```bash
