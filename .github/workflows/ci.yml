@@ -26,3 +26,33 @@ jobs:
         run: pytest
       - name: Regression eval
         run: warehouse-guard eval
+
+  extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: vscode-extension/package-lock.json
+      - name: Install Python CLI
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Install extension dependencies
+        working-directory: vscode-extension
+        run: npm ci
+      - name: Typecheck, test, bundle, and package
+        working-directory: vscode-extension
+        run: |
+          npm test
+          npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: warehouse-guard-vsix
+          path: vscode-extension/*.vsix
+          if-no-files-found: error

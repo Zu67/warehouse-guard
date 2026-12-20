@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "warehouse-guard"
-version = "0.1.0"
+version = "0.1.1"
 description = "Hook-enforced SQL and CLI guardrails for Claude Code and Cursor on Databricks, Snowflake, and dbt."
 readme = "README.md"
 license = "Apache-2.0"

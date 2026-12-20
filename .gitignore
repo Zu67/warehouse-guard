@@ -26,3 +26,10 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+
+# VS Code / Cursor extension
+vscode-extension/node_modules/
+vscode-extension/dist/
+vscode-extension/out/
+vscode-extension/*.vsix
+vscode-extension/.vscode-test/

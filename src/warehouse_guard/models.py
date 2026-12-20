@@ -15,6 +15,22 @@ def stricter(left: Decision, right: Decision) -> Decision:
 
 
 @dataclass(frozen=True)
+class SourceSpan:
+    """1-indexed source range. ``end`` column is exclusive (LSP-style)."""
+
+    start_line: int
+    start_column: int
+    end_line: int
+    end_column: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "start": {"line": self.start_line, "column": self.start_column},
+            "end": {"line": self.end_line, "column": self.end_column},
+        }
+
+
+@dataclass(frozen=True)
 class Finding:
     rule_id: str
     rule_name: str
@@ -22,9 +38,15 @@ class Finding:
     reason: str
     suggestion: str
     evidence: dict[str, Any] = field(default_factory=dict)
+    span: SourceSpan | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if self.span is None:
+            data.pop("span", None)
+        else:
+            data["span"] = self.span.to_dict()
+        return data
 
 
 @dataclass

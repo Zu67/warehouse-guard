@@ -15,6 +15,14 @@ from warehouse_guard.hooks import detect_protocol, dumps_response, format_hook_r
 from warehouse_guard.init_cmd import run_init
 from warehouse_guard.models import Verdict
 from warehouse_guard.policy import load_policy
+from warehouse_guard.scan import (
+    format_scan_text,
+    infer_language,
+    policy_search_dir,
+    scan_document,
+    scan_result,
+    worst_decision,
+)
 
 EXIT_ALLOW = 0
 EXIT_ASK = 10
@@ -93,6 +101,75 @@ def cmd_init(args: argparse.Namespace) -> int:
     return EXIT_ALLOW
 
 
+def cmd_scan(args: argparse.Namespace) -> int:
+    cwd = Path(args.cwd) if args.cwd else Path.cwd()
+    try:
+        policy = load_policy(args.policy, search_from=cwd)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"warehouse-guard: {exc}\n")
+        return EXIT_ERROR
+
+    documents: list[tuple[str, str]] = []
+    read_stdin = bool(args.stdin) or (not args.paths and not sys.stdin.isatty())
+    if read_stdin:
+        raw = sys.stdin.read()
+        filename = args.filename or "stdin.sql"
+        documents.append((filename, raw))
+    for raw_path in args.paths or []:
+        path = Path(raw_path)
+        if not path.is_file():
+            sys.stderr.write(f"warehouse-guard scan: file not found: {path}\n")
+            return EXIT_ERROR
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            sys.stderr.write(f"warehouse-guard scan: cannot decode {path} as UTF-8: {exc}\n")
+            return EXIT_ERROR
+        except OSError as exc:
+            sys.stderr.write(f"warehouse-guard scan: {exc}\n")
+            return EXIT_ERROR
+        documents.append((str(path), text))
+
+    if not documents:
+        sys.stderr.write("warehouse-guard scan: provide files, or SQL on stdin with --stdin\n")
+        return EXIT_ERROR
+
+    files = []
+    for path, text in documents:
+        language = args.language or infer_language(path, text=text)
+        search_from = policy_search_dir(path, cwd=cwd, explicit_policy=bool(args.policy))
+        try:
+            file_policy = policy if args.policy else load_policy(search_from=search_from)
+        except (OSError, ValueError) as exc:
+            sys.stderr.write(f"warehouse-guard: {exc}\n")
+            return EXIT_ERROR
+        files.append(
+            scan_document(
+                text,
+                file_policy,
+                path=path,
+                language=language,
+                cwd=cwd,
+            )
+        )
+
+    result = scan_result(files, policy=policy)
+    fmt = args.format or "json"
+    if fmt == "text":
+        sys.stdout.write(format_scan_text(result))
+    else:
+        sys.stdout.write(json.dumps(result, indent=2) + "\n")
+    return _exit_for_decision(worst_decision(files))
+
+
+def _exit_for_decision(decision: str) -> int:
+    if decision == "block":
+        return EXIT_BLOCK
+    if decision == "ask":
+        return EXIT_ASK
+    return EXIT_ALLOW
+
+
 def cmd_eval(args: argparse.Namespace) -> int:
     try:
         policy = load_policy(args.policy) if args.policy else load_policy()
@@ -139,6 +216,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output format. Hook JSON on stdin defaults to the detected hook protocol.",
     )
     check.set_defaults(func=cmd_check)
+
+    scan = sub.add_parser(
+        "scan",
+        help="Scan SQL or Python files and print JSON diagnostics with line/column spans",
+    )
+    scan.add_argument("paths", nargs="*", help="Files to scan (.sql, .py, dbt SQL)")
+    scan.add_argument("--policy", help="Path to warehouse-guard.yaml")
+    scan.add_argument("--cwd", help="Working directory for policy search")
+    scan.add_argument("--stdin", action="store_true", help="Read one document from stdin")
+    scan.add_argument("--filename", help="Path hint for stdin (controls language detection)")
+    scan.add_argument(
+        "--language",
+        choices=["sql", "python"],
+        help="Force language instead of inferring from the filename",
+    )
+    scan.add_argument(
+        "--format",
+        choices=["json", "text"],
+        default="json",
+        help="Output format (default: json)",
+    )
+    scan.set_defaults(func=cmd_scan)
 
     init = sub.add_parser("init", help="Write a starter policy and print hook snippets")
     init.add_argument("--dir", default=".", help="Project directory (default: current)")
