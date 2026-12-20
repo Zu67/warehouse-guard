@@ -89,9 +89,10 @@ Try the engine without an agent:
 warehouse-guard check --sql "TRUNCATE TABLE prod.orders"
 warehouse-guard check --command "dbt run --full-refresh"
 warehouse-guard check --command "dbt run --target prod"
+warehouse-guard scan models/orders.sql          # JSON diagnostics with line/column spans
 ```
 
-Exit codes for `--sql` / `--command`: `0` allow, `10` ask, `20` block.
+Exit codes for `--sql` / `--command` / `scan`: `0` allow, `10` ask, `20` block.
 
 ## What it catches
 
@@ -189,7 +190,7 @@ result: pass
 ## Architecture
 
 ```text
-hook stdin / --sql / --command
+hook stdin / --sql / --command / scan FILE
             │
             ▼
      extract.py          shell split, dbt --full-refresh/-f, CLI -q/-c/-e, Python strings
@@ -212,6 +213,28 @@ hook stdin / --sql / --command
 
 sqlglot is the source of truth for SQL. Jinja is masked, not executed. Regex is used only to find candidate commands and to fail closed on unparsed warehouse statements.
 
+## VS Code / Cursor extension
+
+Inline warnings and errors in `.sql`, `.py`, and dbt SQL files, plus a status bar item and commands to install Cursor / Claude Code hooks.
+
+The editor never reimplements the rules. It runs `warehouse-guard scan` (JSON diagnostics with line/column spans) from the same CLI you already use as a hook.
+
+```bash
+pip install warehouse-guard          # 0.1.1+ for `scan`
+cd vscode-extension && npm install && npm run package
+cursor --install-extension warehouse-guard-0.1.0.vsix
+```
+
+Install from the VS Code Marketplace or Open VSX once published, or sideload the `.vsix`. If the CLI is not on `PATH`, set `warehouseGuard.executablePath`. Details, settings, and commands: [`vscode-extension/README.md`](vscode-extension/README.md).
+
+`warehouse-guard scan models/orders.sql` prints the same JSON the extension consumes:
+
+```bash
+warehouse-guard scan --stdin --filename job.py --format json < job.py
+```
+
+Exit codes match `check`: `0` allow, `10` ask, `20` block.
+
 ## Development
 
 ```bash
@@ -221,6 +244,11 @@ python -m pip install -e ".[dev]"
 ruff check src tests
 pytest
 warehouse-guard eval
+
+cd vscode-extension
+npm install
+npm test
+npm run package
 ```
 
 ## License

@@ -61,6 +61,17 @@ def test_eval_command_passes(capsys):
     assert "false-positive rate: 0.0%" in out
 
 
+def test_check_json_format_unchanged(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    code = main(["check", "--sql", "DROP TABLE prod.orders", "--format", "json", "--cwd", str(tmp_path)])
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 20
+    assert payload["decision"] == "block"
+    assert payload["rule_id"] == "WG001"
+    assert "findings" in payload
+    assert payload["findings"][0]["rule_id"] == "WG001"
+
+
 class _Stdin:
     def __init__(self, text: str):
         self._text = text

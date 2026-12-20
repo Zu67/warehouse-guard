@@ -1,0 +1,165 @@
+{
+  "name": "warehouse-guard",
+  "displayName": "warehouse-guard",
+  "description": "Inline SQL, Python, and dbt guardrails for Databricks, Snowflake, and warehouse CLIs. Blocks DROP, TRUNCATE, unbounded DELETE/UPDATE, dbt --full-refresh, and production writes — powered by the warehouse-guard CLI.",
+  "version": "0.1.0",
+  "publisher": "warehouse-guard",
+  "license": "Apache-2.0",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#0B1220",
+    "theme": "dark"
+  },
+  "qna": "marketplace",
+  "categories": [
+    "Linters",
+    "Data Science",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "sql",
+    "dbt",
+    "databricks",
+    "snowflake",
+    "guardrails",
+    "linter",
+    "cursor",
+    "claude-code",
+    "warehouse"
+  ],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./dist/extension.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Zu67/warehouse-guard.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Zu67/warehouse-guard/issues"
+  },
+  "homepage": "https://github.com/Zu67/warehouse-guard#readme",
+  "activationEvents": [
+    "onStartupFinished",
+    "onLanguage:sql",
+    "onLanguage:python",
+    "onLanguage:jinja-sql"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "warehouse-guard.scanActiveFile",
+        "title": "warehouse-guard: Scan Active File"
+      },
+      {
+        "command": "warehouse-guard.scanWorkspace",
+        "title": "warehouse-guard: Scan Workspace"
+      },
+      {
+        "command": "warehouse-guard.installHooks",
+        "title": "warehouse-guard: Install Cursor and Claude Code Hooks"
+      },
+      {
+        "command": "warehouse-guard.showOutput",
+        "title": "warehouse-guard: Show Output Channel"
+      },
+      {
+        "command": "warehouse-guard.configureExecutable",
+        "title": "warehouse-guard: Configure Executable Path"
+      },
+      {
+        "command": "warehouse-guard.showInstallInstructions",
+        "title": "warehouse-guard: Show Install Instructions"
+      }
+    ],
+    "configuration": {
+      "title": "warehouse-guard",
+      "properties": {
+        "warehouseGuard.executablePath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to the `warehouse-guard` executable. Leave empty to use `warehouse-guard` on `PATH`, then `python3 -m warehouse_guard`."
+        },
+        "warehouseGuard.runOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Scan the active file when it is saved."
+        },
+        "warehouseGuard.runOnOpen": {
+          "type": "boolean",
+          "default": true,
+          "description": "Scan a file when it is opened."
+        },
+        "warehouseGuard.enabledFileTypes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "sql",
+            "python"
+          ],
+          "markdownDescription": "Languages to scan. `sql` covers `.sql` / `.ddl` / `.dml` and dbt Jinja SQL; `python` covers `.py` string literals."
+        },
+        "warehouseGuard.extraArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Extra arguments appended to `warehouse-guard scan` (for example `[\"--policy\", \"warehouse-guard.yaml\"]`)."
+        },
+        "warehouseGuard.policyPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Optional path to `warehouse-guard.yaml`. Empty searches the workspace as the CLI does."
+        },
+        "warehouseGuard.enableStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a warehouse-guard status bar item."
+        },
+        "warehouseGuard.scanTimeoutMs": {
+          "type": "number",
+          "default": 15000,
+          "minimum": 1000,
+          "description": "Milliseconds before a scan or init command is aborted."
+        },
+        "warehouseGuard.excludeGlobs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "**/node_modules/**",
+            "**/.venv/**",
+            "**/venv/**",
+            "**/target/**",
+            "**/dbt_packages/**",
+            "**/.git/**"
+          ],
+          "description": "Glob patterns skipped during workspace scans."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "compile": "npm run check-types && node esbuild.js",
+    "watch": "node esbuild.js --watch",
+    "bundle": "npm run check-types && node esbuild.js --production",
+    "test": "mocha --import=tsx --extension ts --recursive src/test",
+    "package": "npm run bundle && vsce package --no-dependencies",
+    "vscode:prepublish": "npm run bundle"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^20.17.0",
+    "@types/vscode": "1.85.0",
+    "@vscode/vsce": "^3.3.2",
+    "esbuild": "^0.25.0",
+    "mocha": "^11.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}
